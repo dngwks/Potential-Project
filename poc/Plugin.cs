@@ -109,6 +109,10 @@ namespace PotentialProject.G1
         private Stopwatch total;
         private int?[] uids;
         private string dateCreated;
+        private string observedGameDate;
+        private string gameDateSource;
+        private readonly System.Collections.Generic.Dictionary<string, string> dateDiagnostics =
+            new System.Collections.Generic.Dictionary<string, string>();
         private string stopReason;
         private long peakWorkingSet;
         private int next;
@@ -156,11 +160,24 @@ namespace PotentialProject.G1
                 var bindings = caches[0].m_bindings;
                 using (var probe = new ProbeBindings(bindings))
                 {
-                    var today = probe.Read("game.CurrentGameDate", ProbeBindings.Date, true)
-                        ?? probe.Read("game.CurrentDate", ProbeBindings.Date, true);
-                    var created = probe.Read("game.DateCreated", ProbeBindings.Date, true);
-                    if (today != run.GameDate || created == null || (dateCreated != null && dateCreated != created))
-                        throw new InvalidOperationException("game_date_or_checkpoint_unverified");
+                    dateDiagnostics.Clear();
+                    observedGameDate = null;
+                    gameDateSource = null;
+                    foreach (var path in new[] { "game.GameCurrentDate", "game.CurrentGameDate", "game.CurrentDate", "game.Date" })
+                    {
+                        var date = ReadContextDate(probe, path);
+                        if (date == null) continue;
+                        if (observedGameDate != null && observedGameDate != date)
+                            throw new InvalidOperationException("game_date_bindings_disagree");
+                        observedGameDate = date;
+                        if (gameDateSource == null) gameDateSource = path;
+                    }
+                    var created = ReadContextDate(probe, "game.DateCreated");
+                    if (observedGameDate == null) throw new InvalidOperationException("game_date_unavailable");
+                    if (observedGameDate != run.GameDate) throw new InvalidOperationException("game_date_mismatch");
+                    if (created == null) throw new InvalidOperationException("checkpoint_date_unavailable");
+                    if (dateCreated != null && dateCreated != created)
+                        throw new InvalidOperationException("checkpoint_date_changed");
                     dateCreated = created;
                 }
                 var result = Collector.Collect(new FmSource(bindings), next, uids[next]);
@@ -177,6 +194,21 @@ namespace PotentialProject.G1
             catch (Exception ex)
             {
                 stopReason = "context_query_failed:" + ex.GetType().Name;
+            }
+        }
+
+        private string ReadContextDate(ProbeBindings probe, string path)
+        {
+            try
+            {
+                var date = probe.Read(path, ProbeBindings.Date, true);
+                dateDiagnostics[path] = date ?? "unavailable";
+                return date;
+            }
+            catch (Exception ex)
+            {
+                dateDiagnostics[path] = "query_failed:" + ex.GetType().Name;
+                return null;
             }
         }
 
@@ -199,7 +231,9 @@ namespace PotentialProject.G1
                         Schema = 1, SteamBuild = "26797085", GameVersion = "27.1.1",
                         InteropFingerprint = "847d56bc0ac698901973d42a1fd35934",
                         run.Career, run.Branch, ExpectedDate = run.GameDate,
-                        GameDate = dateCreated != null ? run.GameDate : null,
+                        GameDate = dateCreated != null && observedGameDate == run.GameDate ? observedGameDate : null,
+                        ObservedGameDate = observedGameDate, GameDateSource = gameDateSource,
+                        DateDiagnostics = dateDiagnostics,
                         DateCreated = dateCreated, BranchEvidence = "operator_label_and_runtime_date_check",
                         run.Warm, ColdWarmEvidence = "operator_label"
                     }));
