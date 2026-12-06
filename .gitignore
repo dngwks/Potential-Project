@@ -25,6 +25,10 @@
 *.log.*
 *.jsonl
 g1-run.json
+g1-run.local.json
+.local/
+*.local.json
+*.local.ps1
 *.zip
 *.7z
 *.rar
@@ -48,8 +52,3 @@ NuGet.Config.local
 *.user
 *.suo
 Thumbs.db
-
-# Original files pending approval for path and reference-ID cleanup
-/docs/DATA_RESEARCH.md
-/references/README.md
-/poc/build.ps1

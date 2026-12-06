@@ -2,13 +2,13 @@
 
 ## 빌드와 오프라인 검증
 
-프로젝트의 상위 폴더에서 PowerShell 7로 실행한다.
+프로젝트 루트에서 `.env.example`을 `.env`로 복사하고 `FM_ROOT`에 로컬 FM27 설치 폴더의 전체 경로를 지정한 뒤 PowerShell 7로 실행한다.
 
 ```powershell
 & ./poc/build.ps1 -Test
 ```
 
-PowerShell의 Roslyn과 설치된 FM의 .NET 6 및 인터롭을 읽어 `poc/out/PotentialProject.G1.dll`을 빌드한다. 합성 테스트는 순수 수집 계층만 현재 PowerShell 프로세스에서 실행한다. 게임용 어셈블리는 컴파일만 한다. 기본 Steam 경로가 다르면 `-FmRoot`를 넘긴다. 게임이나 타 모드 바이너리는 출력에 포함하지 않는다.
+PowerShell의 Roslyn과 설치된 FM의 .NET 6 및 인터롭을 읽어 `poc/out/PotentialProject.G1.dll`을 빌드한다. 합성 테스트는 순수 수집 계층만 현재 PowerShell 프로세스에서 실행한다. 게임용 어셈블리는 컴파일만 한다. 설치 폴더는 `-FmRoot`, 프로세스의 `FM_ROOT`, 프로젝트 루트의 `.env` 순으로 읽는다. 게임이나 타 모드 바이너리는 출력에 포함하지 않는다.
 
 ## 설치 관찰
 
