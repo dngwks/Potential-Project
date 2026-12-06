@@ -52,16 +52,31 @@ try {
     if (@($bridge.Fields).Count -ne 1 -or $bridge.Fields[0].FieldType.FullName -ne $controller.FullName) {
         throw 'The Unity component must hold exactly one plain CLR controller reference.'
     }
-    $p1 = $plugin.MainModule.GetType('PotentialProject.G1.P1Probe')
-    if ($null -eq $p1) { throw 'Compiled P1 probe missing.' }
-    $methods = @($controller.Methods) + @($p1.Methods) +
-        @($p1.NestedTypes | ForEach-Object Methods)
+    $probe = $plugin.MainModule.GetType('PotentialProject.G1.MatchIdentityProbe')
+    $hook = $plugin.MainModule.GetType('PotentialProject.G1.MatchUiCapture')
+    if ($null -eq $probe -or $null -eq $hook) { throw 'Compiled match path missing.' }
+    $methods = @($controller.Methods) + @($probe.Methods) + @($hook.Methods) +
+        @($probe.NestedTypes | ForEach-Object Methods)
     $blockedCalls = @($methods | Where-Object HasBody | ForEach-Object { $_.Body.Instructions } | Where-Object {
         $_.Operand -is [Mono.Cecil.MemberReference] -and
-        $_.Operand.DeclaringType.FullName -match 'SeasonCareerStatsReader|PlayerProbe|FmSource|ScalarControls'
+        $_.Operand.DeclaringType.FullName -match 'SeasonCareerStatsReader|PlayerProbe|FmSource|ScalarControls|P1Probe|PlayerReferenceSource'
     })
-    if ($blockedCalls.Count -ne 0) { throw 'P1 references a season, general player, or P0 runner.' }
-    Write-Host 'PASS compiled P1 controller and iterator have no P2 or P0 calls'
+    if ($blockedCalls.Count -ne 0 -or $plugin.MainModule.GetType('PotentialProject.G1.P1Probe')) {
+        throw 'Match identity path references a blocked runner.'
+    }
+    $postfix = @($hook.Methods | Where-Object Name -match '^After(Initialised|Shutdown)$')
+    if ($postfix.Count -ne 2 -or @($postfix | Where-Object {
+        !$_.IsStatic -or $_.ReturnType.FullName -ne 'System.Void' -or
+        @($_.Body.Instructions | Where-Object { $_.OpCode.Name -match '^stind|^starg' }).Count -ne 0
+    }).Count -ne 0) { throw 'Match postfix signature or by-ref write check failed.' }
+    $initialised = $postfix | Where-Object Name -eq 'AfterInitialised'
+    $shutdown = $postfix | Where-Object Name -eq 'AfterShutdown'
+    if (($initialised.Parameters.ParameterType.FullName -join ',') -ne
+        'FM.Match.FMMatchUIComponent,FM.Match.MatchSetup&' -or
+        ($shutdown.Parameters.ParameterType.FullName -join ',') -ne 'FM.Match.FMMatchUIComponent') {
+        throw 'Match postfix no longer matches installed method arguments.'
+    }
+    Write-Host 'PASS MatchIdentity call isolation and read-only postfix argument boundary'
     Write-Host 'PASS installed hide attribute and compiled Unity/CLR registration boundary'
 } finally {
     $plugin.Dispose()

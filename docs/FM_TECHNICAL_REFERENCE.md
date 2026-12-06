@@ -61,3 +61,9 @@ bbb5258 단일 실측에서 자체 노드의 직접 Get과 상대 Bind/Get 각�
 설치 SI.Bindable 관리 메타데이터에서 Bindings.Bind(ref Key, ref ReadOnlySpan<char>, Il2CppSystem.Object, ValueChangedCallback): Key를 확인했다. 경기 모드의 FM 제공 IList 요소 수집은 관리 IL 선례다. P1은 경기와 별개인 team.Players 후보의 IList를 관찰하고, 행 키를 그 명단 키 상대의 0부터 시작하는 숫자 세그먼트로 바인딩한다. 행 키 반환이 같은 FM IList 요소나 그 래퍼의 payload로 확인되는 경우에만 그 행에 상대적인 UniqueId와 DateOfBirth를 사용한다. 인덱스 문법, team.Players 노출 및 실제 UID·날짜 타입은 미검증이다. 화면 이동을 감지할 수 있는 범위는 관측한 월드·Bindings·명단 객체 및 요소 변화에 한정된다.
 
 P1 이전 대조는 자체 루트의 동일 참조 readback 및 신원 재검증을 수행한다. P0의 TypedValue<DynamicNumber>.Value와 Kind별 추출을 재사용한다. 생년월일은 GameDateFunctions.GetGameDate → GameDate.ToDateTime → Ticks로 읽는다. 동일 선수의 PersonReference(Int32) 비교는 별도 자체 루트에서 하고 세 단계 결과를 각각 보존한다.
+
+## Player Stats 경기 UI 캡처 시점과 양성 대조
+
+설치 Player Stats 0.5.19의 InitialisePatch는 FMMatchUIComponent.MatchInitialised(ref MatchSetup) Postfix에서 Plugin.Attach를 호출한다. Attach는 MatchSetup.MatchPlaybackController를 검사하고 MatchStatsSession을 만든다. CompetitionStatsProbe 생성자 IL 0037에서 해당 UI의 m_bindingSubsystem을 확보하며, 자체 루트에 플레이백의 MatchReference를 게시한다. Plugin.Tick → 세션 TickCore → Prepare/PrepareOverlays → EventStrip.Prepare → CompetitionStatsProbe.Step/Advance에서 m_players를 읽는다(Advance IL 0042/0052). 게시할 MatchPlayerReference는 FM이 제공한 사전 값이며, 정적 UID 속성 및 사전 키는 선수 UID의 근거가 아니다.
+
+기존 노샘프턴의 Player Stats 0.5.16 기록에서 킥오프 전 명단 40개, 다음 일정 2026-12-12 바닛 원정 및 마트슐르의 UID 2000289838을 확인했다. 그 기록은 해당 바닛전의 직접 실측과 구별한다. 바닛전 라인업의 객체 준비 시점, MatchIdentity Postfix의 런타임 공존 및 해제, 정확한 구단·날짜 키 가용성, 실제 선수 DateOfBirth는 검증이 남아 있다.

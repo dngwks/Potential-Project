@@ -7,6 +7,46 @@ internal static class DiagnosticTests
 {
     private const int KnownUid = 2000386941;
 
+    private static void MatchIdentityOffline(Action<bool, string> check)
+    {
+        check(MatchIdentity.Allows("MatchIdentity", "2026-12-12") &&
+            new[] { "P0", "P1", "P2", null }.All(track => !MatchIdentity.Allows(track, "2026-12-12")) &&
+            !MatchIdentity.Allows("MatchIdentity", "2026-12-06"), "match track and scheduled date fixed");
+        check(MatchIdentity.AllowsPhase(false, false, null) && MatchIdentity.AllowsPhase(true, true, 0) &&
+            !MatchIdentity.AllowsPhase(true, false, 0) && !MatchIdentity.AllowsPhase(true, true, null) &&
+            !MatchIdentity.AllowsPhase(true, true, 1), "match phase requires pre-kickoff or paused opening minute");
+        check(MatchIdentity.FixtureMatches("2026-12-12", 605, 689) &&
+            !MatchIdentity.FixtureMatches("2026-12-12", 689, 605) &&
+            !MatchIdentity.FixtureMatches("2026-12-12", 605, null), "match date and both fixture sides required");
+        var capture = new MatchCapturePolicy();
+        check(!capture.Available, "match observation requires initialization callback");
+        capture.Capture(false);
+        capture.Capture(true);
+        check(capture.Available && capture.CaptureCount == 2, "duplicate callback for same match is idempotent");
+        capture.Capture(false);
+        capture.Capture(true);
+        check(!capture.Available, "different match callback irreversibly invalidates single-session capture");
+        var closed = new MatchCapturePolicy();
+        closed.Capture(false);
+        closed.Invalidate();
+        closed.Capture(true);
+        check(!closed.Available, "late initialization cannot reopen shutdown capture");
+        check(MatchIdentity.Verify(null, MatchIdentity.BirthDate) == "uid_unresolved" &&
+            MatchIdentity.Verify(1, MatchIdentity.BirthDate) == "uid_mismatch" &&
+            MatchIdentity.Verify(MatchIdentity.Uid, null) == "birth_date_unresolved",
+            "raw player UID and independent date both required");
+        check(MatchIdentity.Verify(MatchIdentity.Uid, "2007-04-05") == "birth_date_mismatch" &&
+            MatchIdentity.Verify(MatchIdentity.Uid, MatchIdentity.BirthDate) == "match_identity_verified",
+            "match identity accepts only exact UID and birth date");
+        check(MatchIdentity.WaitAllowed(5, 249) && !MatchIdentity.WaitAllowed(6, 249) &&
+            !MatchIdentity.WaitAllowed(5, 250) && MatchIdentity.BatchMs == 15000,
+            "match identity wait and total budgets remain bounded");
+        var report = new DiagnosticReport { MatchIdentity = new MatchIdentityResult() };
+        check(JsonSerializer.Serialize(report).Contains("match_ui_assisted") &&
+            !EvaluationInputBoundary.Allows(report.Schema, report.Usage, report.SourceStatus),
+            "match identity output remains diagnostic only");
+    }
+
     private static void P1Offline(Action<bool, string> check)
     {
         check(P1Identity.Allows("P1", "2027-06-21") &&
@@ -98,6 +138,7 @@ internal static class DiagnosticTests
     {
         ScalarControlsOffline(check);
         P1Offline(check);
+        MatchIdentityOffline(check);
         ReferenceExperiments(check);
         var world = new WorldSession();
         world.Observe(true, 1, 2, 10);

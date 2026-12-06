@@ -21,6 +21,7 @@ namespace PotentialProject.G1
         public SaveEvidence Evidence { get; } = new SaveEvidence();
         public List<string> Observations { get; } = new List<string>();
         public int DroppedObservations { get; private set; }
+        public bool LoadingClosed => previousLoading == false;
         public Bindings Bindings { get; private set; }
 
         public ManagedWorldObserver()
