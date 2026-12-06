@@ -1,0 +1,55 @@
+# Build and test outputs
+[Bb]in/
+[Oo]bj/
+[Oo]ut/
+[Aa]rtifacts/
+[Tt]est[Rr]esults/
+*.dll
+*.exe
+*.pdb
+*.nupkg
+*.snupkg
+*.trx
+
+# Local FM installations, mods, saves and captured data
+[Bb]ep[Ii]n[Ee]x/
+[Ff][Mm]_Data/
+[Ii]nterop/
+[Pp]lugins/
+[Ss]aves/
+[Ll]ogs/
+*.fm
+*.fm2
+*.elvfm
+*.log
+*.log.*
+*.jsonl
+g1-run.json
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz
+
+# Local credentials and IDE settings
+.env
+.env.*
+!.env.example
+.aws/
+.git-credentials
+NuGet.Config.local
+*.pem
+*.key
+*.pfx
+*.p12
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+
+# Original files pending approval for path and reference-ID cleanup
+/docs/DATA_RESEARCH.md
+/references/README.md
+/poc/build.ps1
