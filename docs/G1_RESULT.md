@@ -160,3 +160,25 @@ FM과 Steam 종료 후 경로와 승인 DLL 해시를 확인해 임시 파일을
 ## P0 후속 오프라인 검증 · 2026-12-07 KST
 
 기존 731 실험의 결과는 숫자 일치 미확인이다. 후속 구현에서 선언 타입·래퍼·payload·태그를 구분하고 정수 정밀도를 유지하며, 값 비교와 디코딩 실패를 분리했다. 기존 62개와 신규 14개 합성 검사, IL2CPP 등록 경계 및 P0 호출 경계 검사, 로컬 DLL 컴파일이 통과했다. FM에 설치하거나 실행한 결과는 없다. P0 731의 실제 값, 다른 숫자 경계, Bind/Get과 정리의 실동작은 모두 미검증이다. 이전 G1-A E2와 G1-C 미통과를 유지한다.
+
+## bbb5258 · P0 단독 런타임 통과
+
+2026-12-07 KST. FM27 27.1.1, Steam 빌드 26797085, 지원 파일 7개와 인터롭 지문 및 승인 DLL SHA-256을 대조했다. 메인 메뉴에서 ProbeBehaviour 등록과 P0 초기화가 완료됐다. 승인 복제본을 2027-06-21에 로드하고 단축키를 한 번 입력했다. v4 결과는 p0_passed, diagnostic_only/source_unverified였다. G1-A는 E2, G1-C는 미통과, G2는 보류다. P1·P2는 차단됐고 선수 조회는 0건이었다.
+
+숫자 7건에서 직접 Get과 상대 Bind/Get 양쪽의 선언 타입 및 payload는 SI.Core.DynamicNumber, 실제 래퍼는 SI.Core.NumericTypedValue였다. TypedValue<DynamicNumber>.Value와 Kind별 GetLong/GetULong/GetDouble로 읽었다. 아래 원시값은 양쪽 조회에서 동일하며 AsString의 독립 대조도 일치했다.
+
+| 기대값 및 실제 원시값 | Kind | 케이스 시간 (ms) |
+|---|---|---:|
+| 731 | SignedWhole | 11.6182 |
+| 0 | SignedWhole | 3.7927 |
+| -31 | SignedWhole | 3.7202 |
+| 2147483648 | UnsignedWhole | 3.8675 |
+| 9007199254740993 | SignedWhole | 3.8104 |
+| 9223372036854775809 | UnsignedWhole | 4.3312 |
+| 731.125 | FloatingPoint | 4.8100 |
+
+문자열 음성 대조는 양쪽에서 System.String 선언/payload, SI.Core.ReferenceTypedValue 래퍼, 표시 문자열 731과 unsupported_type을 기록했다(5.0613 ms). 누락 경로는 상대 Bind/Get에서 유효 키의 managed_null였다(0.2589 ms). 실제 숫자 불일치 및 숫자 추출·변환 실패는 관측되지 않았다. generic TryGet<DynamicNumber> 대체 경로와 Invalid 태그는 이 실행에서 실측하지 않았다.
+
+배치 179.2509 ms, 9프레임, 최대 관측 프레임 간격 25.0480 ms, 최대 월드 관찰 5.3763 ms, 월드 세대 12 → 12였다. 250 ms는 동기 호출 반환 후 적용하는 예산이다. Bind 중 동기 콜백 8건, 해제 9건, 자체 루트 제거 9건이 기록됐다. 정리 실패와 이벤트 누락은 없었다.
+
+FM과 Steam 종료 후 승인 해시와 일치한 임시 DLL 한 개를 제거했다. 원본 및 복제본은 기존 SHA-256과 일치했다. 가드 파일 7개, 스킨·그래픽 디렉터리 목록과 Dynamic PA 확인 설정은 사전 기준과 같았다. 모드·설정·패처 251개 중 247개 해시가 일치했으며 FM27 Yame의 로그·진단 파일 4개 갱신은 그대로 보존했다. 로컬 증거 목록에 원시 JSON, 종료 시점 로그, 사전 기준선 및 복원 비교 결과의 SHA-256을 기록했다. 원시 자료는 Git에서 제외했다.

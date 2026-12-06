@@ -10,7 +10,7 @@
 | `FM_MODDING_TECHNICAL_RESEARCH.md`, 2026-12-07, Work 외부 조사 | SI 공식 자료, 공개 소스 및 저자 보고, 제공된 프로젝트 기록 및 로컬 분석 자료 | 공식 문서, 실제 공개 구현, 작성자 보고, 재사용된 로컬 관측을 구분 |
 | [G1 실측 기록](G1_RESULT.md) | 대상 빌드에서 수집한 기존 G1 증거 | P0 구현 이전 1차 자료. 두 보고서가 공유한 기록은 하나의 실측으로 집계 |
 
-런타임에서 확인한 것은 실험 0의 유효한 Set 키와 비어 있지 않은 `DataType=SI.Core.DynamicNumber` readback이다. 숫자 731의 반환 여부, 상대 Bind/Get, 음성 대조, `team.Players` 및 선수 참조는 해당 실험에서 확인하지 못했다. G1-A는 E2, G1-C는 미통과다.
+기존 447f852 실험 0에서 확인한 것은 유효한 Set 키와 비어 있지 않은 `DataType=SI.Core.DynamicNumber` readback이다. 숫자 731의 반환 여부, 상대 Bind/Get, 음성 대조, `team.Players` 및 선수 참조는 해당 실험에서 확인하지 못했다. G1-A는 E2, G1-C는 미통과다.
 
 ## 기술 구조와 값 표현
 
@@ -49,3 +49,9 @@ P1은 승인된 FM 공급 문맥에서 참조를 빌려 원위치 및 자체 루
 ## 라이선스와 배포
 
 이 문서는 시그니처, 출처와 관측 결과를 요약한다. 제3자 구현 및 바이너리를 반입하지 않는다. Work 조사 기준 fmsave, FMMatchLens v0.9.0, FMAPI는 MIT로 표시되며, FM OpenEditor 계열에는 GPL 조건이 있다. 도입 결정 시 고정 버전의 라이선스, 의존성 고지, FM 데이터 사용 권리를 별도로 확인한다. 설치 인터롭·모드·게임 자산 및 비공개 조사 자료의 재배포 권한은 추정하지 않는다. [fmsave 라이선스](https://github.com/rhiever/fmsave/blob/main/LICENSE) · [FMMatchLens 태그 라이선스](https://github.com/osnsyc/FMMatchLens/blob/v0.9.0/LICENSE) · [FM OpenEditor 저장소](https://github.com/ElMariones/FM_EDITOR)
+
+## 2026-12-07 P0 런타임에서 확인된 숫자 경로
+
+bbb5258 단일 실측에서 자체 노드의 직접 Get과 상대 Bind/Get 각각에 대해 선언 및 boxed payload가 SI.Core.DynamicNumber, 래퍼가 SI.Core.NumericTypedValue였다. TypedValue<DynamicNumber>.Value로 꺼낸 뒤 SignedWhole에서 GetLong, UnsignedWhole에서 GetULong, FloatingPoint에서 GetDouble을 사용했다. 731과 0, 음수, UInt32 경계, 2^53 초과 Int64, Int64 상한 초과 UInt64, 731.125가 원시값 및 표시 대조에서 모두 일치했다. System.String의 표시값이 숫자처럼 보여도 원시 숫자로 취급하지 않았으며, 누락 경로에서는 유효 키와 관리 null을 함께 관측했다. [P0 실측과 복원 내역](G1_RESULT.md#bbb5258--p0-단독-런타임-통과)
+
+이 결과의 검증 범위는 지원 빌드의 자체 스칼라와 해당 바인딩 수명주기다. TryGet<DynamicNumber> 대체 경로, Invalid 태그, 실제 선수 UID·구단·시즌 통계의 반환 타입 및 P1의 참조 이전은 후속 검증 항목이다.
