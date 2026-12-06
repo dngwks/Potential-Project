@@ -61,6 +61,17 @@ namespace PotentialProject.G1
 
     internal static class Collector
     {
+        public static string CheckpointDate(string value)
+        {
+            // Only year-first dates and timestamps. Do not guess the order of date components.
+            string[] formats = { "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss",
+                "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK" };
+            if (!DateTime.TryParseExact(value, formats, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var date) || date.Year < 1900 || date.Year >= 2200)
+                return null;
+            return value.Substring(0, 10);
+        }
+
         public static readonly string[] Names =
             { "Chigwada", "Odegaard", "Porter", "Martinelli", "Hauge" };
 

@@ -60,6 +60,10 @@ internal static class Tests
         Check(Collector.Percentile(new[] { 5d, 1d, 4d, 2d, 3d }, .50) == 3d, "P50 nearest rank");
         Check(Collector.Percentile(new[] { 5d, 1d, 4d, 2d, 3d }, .95) == 5d, "P95 nearest rank");
         Check(Collector.Percentile(Array.Empty<double>(), .95) == null, "empty timings");
+        Check(Collector.CheckpointDate("2026-07-13T15:33:40Z") == "2026-07-13", "checkpoint ISO timestamp");
+        Check(Collector.CheckpointDate("2026-07-13 15:33:40") == "2026-07-13", "checkpoint year-first date and time");
+        Check(Collector.CheckpointDate("07/08/26") == null && Collector.CheckpointDate(null) == null,
+            "ambiguous or missing checkpoint date rejected");
 
         source.Query = uid => new PlayerResult
         {

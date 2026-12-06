@@ -172,7 +172,7 @@ namespace PotentialProject.G1
                         observedGameDate = date;
                         if (gameDateSource == null) gameDateSource = path;
                     }
-                    var created = ReadContextDate(probe, "game.DateCreated");
+                    var created = ReadCheckpointDate(probe);
                     if (observedGameDate == null) throw new InvalidOperationException("game_date_unavailable");
                     if (observedGameDate != run.GameDate) throw new InvalidOperationException("game_date_mismatch");
                     if (created == null) throw new InvalidOperationException("checkpoint_date_unavailable");
@@ -203,6 +203,33 @@ namespace PotentialProject.G1
             {
                 var date = probe.Read(path, ProbeBindings.Date, true);
                 dateDiagnostics[path] = date ?? "unavailable";
+                return date;
+            }
+            catch (Exception ex)
+            {
+                dateDiagnostics[path] = "query_failed:" + ex.GetType().Name;
+                return null;
+            }
+        }
+
+        private string ReadCheckpointDate(ProbeBindings probe)
+        {
+            const string path = "game.DateCreated";
+            string bindingType = null;
+            try
+            {
+                var date = probe.Read(path, value =>
+                {
+                    bindingType = value.DataType?.FullName;
+                    if (bindingType == "System.DateTime" && value.TryGet<Il2CppSystem.DateTime>(out var timestamp))
+                    {
+                        var managed = new DateTime(timestamp.Ticks);
+                        return Collector.CheckpointDate(managed.ToString("yyyy-MM-dd",
+                            System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    return Collector.CheckpointDate(value.AsString());
+                }, true);
+                dateDiagnostics[path] = date ?? (bindingType == null ? "unavailable" : "unsupported_format:" + bindingType);
                 return date;
             }
             catch (Exception ex)
