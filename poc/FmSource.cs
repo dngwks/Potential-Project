@@ -65,13 +65,14 @@ namespace PotentialProject.G1
             return true;
         }
 
-        public ValueLease Bind(string name, bool global = false)
+        public ValueLease Bind(string name, bool global = false, ValueLease parent = null, string label = null)
         {
             var path = Span(name);
-            var lease = new ValueLease(bindings, trace, name);
+            var lease = new ValueLease(bindings, trace, label ?? name);
             try
             {
-                var key = global ? bindings.Bind(ref path, owner, lease.Callback)
+                var key = parent != null ? parent.BindChild(ref path, owner, lease.Callback)
+                    : global ? bindings.Bind(ref path, owner, lease.Callback)
                     : bindings.Bind(ref root, ref path, owner, lease.Callback);
                 lease.Attach(key);
                 return lease;
@@ -127,12 +128,19 @@ namespace PotentialProject.G1
                 return LastState == "value_present" ? value : null;
             }
 
-            public TypedValue GetRaw()
+            internal Bindings.Key BindChild(ref Il2CppSystem.ReadOnlySpan<char> path,
+                Il2CppSystem.Object owner, Bindings.ValueChangedCallback callback)
+            {
+                if (!live || !key.IsValid()) throw new InvalidOperationException("parent_key_invalidated");
+                return bindings.Bind(ref key, ref path, owner, callback);
+            }
+
+            public TypedValue GetRaw(bool record = true)
             {
                 bool valid = live && key.IsValid();
                 var value = valid ? bindings.Get(ref key) : null;
                 LastState = BindingControl.Classify(valid, value != null, value != null && value.IsNull);
-                trace?.Add(path, "get", LastState, value?.DataType?.FullName);
+                if (record) trace?.Add(path, "get", LastState, value?.DataType?.FullName);
                 return value;
             }
             public void Dispose()

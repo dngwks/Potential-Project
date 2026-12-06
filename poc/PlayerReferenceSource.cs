@@ -108,17 +108,43 @@ namespace PotentialProject.G1
             return new PlayerReferenceLease(value, Path, Context, () => IsCurrent(index));
         }
 
+        public string LastState => lease.LastState;
+
+        public ProbeBindings.ValueLease BindOriginalRow(int index)
+        {
+            if (!IsCurrent(index)) throw new InvalidOperationException("roster_changed");
+            string segment = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return probe.Bind(segment, parent: lease, label: Path + "." + segment);
+        }
+
+        public ProbeBindings.ValueLease BindOriginalField(ProbeBindings.ValueLease row, string field) =>
+            probe.Bind(field, parent: row, label: Path + ".<row>." + field);
+
+        public bool MatchesOriginalRow(int index, TypedValue value)
+        {
+            if (!IsCurrent(index) || value == null || value.IsNull) return false;
+            return SameReference(snapshot[index], value) || SameReference(snapshot[index], value.Get()) ||
+                MatchWrapped(snapshot[index], value);
+        }
+
+        private static bool MatchWrapped(Il2CppSystem.Object item, TypedValue value)
+        {
+            var wrapped = item?.TryCast<TypedValue>();
+            var payload = wrapped?.Get();
+            return payload != null && SameReference(payload, value.Get());
+        }
+
         private bool IsCurrent(int index)
         {
             if (disposed || !world() || snapshot == null) return false;
-            var current = lease.Get()?.Get();
+            var current = lease.GetRaw(record: false)?.Get();
             return SameReference(rootObject, current) && snapshot.Matches(index, collection.Count, i => list[i]);
         }
 
         public bool Validate()
         {
             if (disposed || !world() || snapshot == null) return false;
-            return SameReference(rootObject, lease.Get()?.Get()) && snapshot.MatchesAll(collection.Count, i => list[i]);
+            return SameReference(rootObject, lease.GetRaw(record: false)?.Get()) && snapshot.MatchesAll(collection.Count, i => list[i]);
         }
 
         private static bool SameReference(Il2CppSystem.Object expected, Il2CppSystem.Object observed) =>

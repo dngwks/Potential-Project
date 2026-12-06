@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -14,8 +15,8 @@ namespace PotentialProject.G1
         private Stopwatch batch;
         private long generation;
         private readonly BindingTrace trace = new BindingTrace();
-        private int nextCase;
-        private int startFrame;
+        private P1Probe probe;
+        private IEnumerator<int> steps;
         private int lastCaseFrame = -1;
 
         public ProbeController(RunSpec spec, BepInEx.Logging.ManualLogSource logger)
@@ -38,7 +39,7 @@ namespace PotentialProject.G1
                     var keyboard = Keyboard.current;
                     if (keyboard == null || !keyboard.ctrlKey.isPressed || !keyboard.shiftKey.isPressed ||
                         !keyboard.f7Key.wasPressedThisFrame) return;
-                    StartBatch(frame);
+                    StartBatch();
                     return;
                 }
 
@@ -46,22 +47,17 @@ namespace PotentialProject.G1
                 lastCaseFrame = frame;
                 report.FrameMs.Add(Time.unscaledDeltaTime * 1000d);
                 if (!Continuous()) { Finish("context_invalidated"); return; }
-                if (OverBudget(frame)) { Finish("p0_budget_exceeded"); return; }
+                if (OverBudget()) { Finish("p1_budget_exceeded"); return; }
 
-                var result = new ScalarControlResult();
-                report.ScalarControls.Add(result);
-                var timer = Stopwatch.StartNew();
-                bool passed;
-                try { passed = ScalarControls.Run(nextCase++, observer.Bindings, trace, Continuous, result); }
-                finally { result.ElapsedMs = timer.Elapsed.TotalMilliseconds; }
+                bool pending = steps.MoveNext();
                 if (!Continuous()) { Finish("context_invalidated"); return; }
-                if (OverBudget(frame)) { Finish("p0_budget_exceeded"); return; }
-                if (!passed) { Finish("p0_control_failed"); return; }
-                if (nextCase == ScalarControls.Count) Finish("p0_passed");
+                if (OverBudget()) { Finish("p1_budget_exceeded"); return; }
+                if (trace.CleanupFailed || trace.Dropped != 0) { Finish("p1_trace_incomplete"); return; }
+                if (!pending) Finish(probe.Outcome);
             }
             catch (Exception ex)
             {
-                if (report != null) Finish("p0_exception:" + ex.GetType().Name);
+                if (report != null) Finish("p1_exception:" + ex.GetType().Name);
                 else
                 {
                     log.LogError("G1 observation stopped: " + ex.GetType().Name);
@@ -70,27 +66,28 @@ namespace PotentialProject.G1
             }
         }
 
-        private bool OverBudget(int frame) =>
-            frame - startFrame > ScalarControls.MaxFrames || batch.ElapsedMilliseconds >= ScalarControls.MaxMs;
+        private bool OverBudget() => batch.ElapsedMilliseconds >= P1Identity.TotalMs;
 
-        private void StartBatch(int frame)
+        private void StartBatch()
         {
-            startFrame = frame;
             batch = Stopwatch.StartNew();
             report = new DiagnosticReport { Track = run.Track, ExpectedGameDate = run.GameDate };
-            report.Experiments["P1"] = "blocked_p0_only";
-            report.Experiments["P2"] = "blocked_p0_only";
+            report.Experiments["P0"] = "prior_run_only";
+            report.Experiments["P2"] = "blocked_p1_only";
             report.ObservedGameDate = observer.World.Ready ? observer.ReadDate("game.CurrentGameDate") : null;
             try { report.DateCreatedAuxiliary = observer.ReadDate("game.DateCreated"); }
             catch (Exception) { /* Auxiliary evidence does not authorize a batch. */ }
 
-            if (!P0Policy.Allows(run.Track) || !observer.World.Ready || report.ObservedGameDate != run.GameDate)
+            if (!P1Identity.Allows(run.Track, run.GameDate) || !observer.World.Ready || report.ObservedGameDate != run.GameDate)
             {
                 Finish("world_or_game_date_unverified");
                 return;
             }
             generation = observer.World.Generation;
             report.BatchGeneration = generation;
+            report.Identity = new P1Result();
+            probe = new P1Probe(observer.Bindings, trace, Continuous, report.Identity);
+            steps = probe.Run().GetEnumerator();
         }
 
         private void Observe()
@@ -112,6 +109,7 @@ namespace PotentialProject.G1
         {
             try
             {
+                DisposeSteps();
                 if (report.BatchGeneration.HasValue)
                 {
                     try
@@ -130,10 +128,10 @@ namespace PotentialProject.G1
                 report.BindingEvents = trace.Snapshot();
                 report.DroppedBindingEvents = trace.Dropped;
                 report.BindingCleanupFailed = trace.CleanupFailed;
-                if (outcome == "p0_passed" && OverBudget(Time.frameCount)) outcome = "p0_budget_exceeded";
-                if (outcome == "p0_passed" && trace.Dropped != 0) outcome = "p0_trace_incomplete";
+                if (outcome.StartsWith("p1_", StringComparison.Ordinal) && OverBudget()) outcome = "p1_budget_exceeded";
+                if (trace.Dropped != 0) outcome = "p1_trace_incomplete";
                 report.Outcome = trace.CleanupFailed ? "cleanup_failed" : outcome;
-                report.Experiments["P0"] = report.Outcome;
+                report.Experiments["P1"] = report.Outcome;
                 report.BatchMs = batch.Elapsed.TotalMilliseconds;
                 RunSpec.CheckDirectory(run.Directory);
                 log.LogInfo("G1 diagnostic output " + report.Write(run.Directory));
@@ -150,9 +148,18 @@ namespace PotentialProject.G1
             catch (Exception ex) { trace.Add("world_observer", "cleanup_failed", ex.GetType().Name); }
         }
 
+        private void DisposeSteps()
+        {
+            var current = steps;
+            steps = null;
+            try { current?.Dispose(); }
+            catch (Exception ex) { trace.Add("p1", "cleanup_failed", ex.GetType().Name); }
+        }
+
         private void Stop()
         {
             run = null;
+            DisposeSteps();
             DisposeObserver();
         }
 

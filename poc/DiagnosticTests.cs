@@ -7,6 +7,49 @@ internal static class DiagnosticTests
 {
     private const int KnownUid = 2000386941;
 
+    private static void P1Offline(Action<bool, string> check)
+    {
+        check(P1Identity.Allows("P1", "2027-06-21") &&
+            new[] { "P0", "P2", "B", null }.All(track => !P1Identity.Allows(track, "2027-06-21")) &&
+            !P1Identity.Allows("P1", "2027-06-22"), "P1 executable track and date fixed");
+        check(P1Identity.MayWait(5, 249) && !P1Identity.MayWait(6, 249) &&
+            !P1Identity.MayWait(0, 250) && P1Identity.TotalMs == 15000,
+            "P1 wait and scan budgets do not expand");
+        var report = new P1Result();
+        var original = report.Original;
+        original.UidRead = new ScalarRead { Status = "managed_null" };
+        check(P1Identity.UidStatus(original) == "managed_null" && !original.ReturnedUid.HasValue,
+            "P1 missing raw UID never uses expected UID");
+        original.UidRead = new ScalarRead { Status = "decoded", Number = ScalarNumber.Floating(P1Identity.Uid) };
+        check(P1Identity.UidStatus(original) == "uid_out_of_range_or_not_integer" && !original.ReturnedUid.HasValue,
+            "P1 floating UID rejected");
+        original.UidRead.Number = ScalarNumber.Unsigned((ulong)P1Identity.Uid + 1);
+        check(P1Identity.UidStatus(original) == "uid_mismatch" && original.ReturnedUid == P1Identity.Uid + 1,
+            "P1 mismatch preserves actual UID");
+        original.UidRead.Number = ScalarNumber.Unsigned(P1Identity.Uid);
+        check(P1Identity.UidStatus(original) == "uid_match" && P1Identity.Verify(original) == "birth_date_unresolved",
+            "P1 actual UID alone cannot verify identity");
+        original.BirthDate = "2007-10-14";
+        check(P1Identity.Verify(original) == "birth_date_mismatch", "P1 independent birth date mismatch blocks verification");
+        original.BirthDate = P1Identity.BirthDate;
+        original.Status = P1Identity.Verify(original);
+        check(P1Identity.MayAdvance(original, true, false) && !P1Identity.MayAdvance(original, false, false) &&
+            !P1Identity.MayAdvance(original, true, true) && !P1Identity.MayAdvance(report.Transferred, true, false),
+            "P1 stage advancement requires verified identity, current context and clean leases");
+        report.Transferred.Status = "identity_verified";
+        report.Constructed.Status = "publication_unverified";
+        check(P1Identity.ComparisonOutcome(report.Constructed) == "p1_fm_reference_verified_comparison_unverified" &&
+            report.Original.Status == "identity_verified" && report.Transferred.Status == "identity_verified",
+            "P1 constructor failure leaves successful FM observations independent");
+        report.Constructed.Status = "uid_mismatch";
+        check(P1Identity.ComparisonOutcome(report.Constructed) == "p1_constructed_identity_mismatch",
+            "P1 constructor wrong identity distinct from unresolved publication");
+        string json = JsonSerializer.Serialize(report);
+        check(json.Contains("screen_assisted") && json.Contains("team.Players") &&
+            json.Contains("\"Original\"") && json.Contains("\"Transferred\"") && json.Contains("\"Constructed\""),
+            "P1 JSON separates context and all three observations");
+    }
+
     private static void ScalarControlsOffline(Action<bool, string> check)
     {
         var boundary = ScalarNumber.Signed(9007199254740993L);
@@ -54,6 +97,7 @@ internal static class DiagnosticTests
     internal static void Run(Action<bool, string> check)
     {
         ScalarControlsOffline(check);
+        P1Offline(check);
         ReferenceExperiments(check);
         var world = new WorldSession();
         world.Observe(true, 1, 2, 10);

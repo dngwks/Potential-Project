@@ -40,6 +40,7 @@ namespace PotentialProject.G1
         public List<ProbeObservation> Probes { get; } = new List<ProbeObservation>();
         public Dictionary<string, string> Experiments { get; } = new Dictionary<string, string>();
         public List<ScalarControlResult> ScalarControls { get; } = new List<ScalarControlResult>();
+        public P1Result Identity { get; set; }
         public BindingEvent[] BindingEvents { get; set; }
         public int DroppedBindingEvents { get; set; }
         public bool BindingCleanupFailed { get; set; }

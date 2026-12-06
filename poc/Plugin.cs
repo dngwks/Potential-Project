@@ -20,7 +20,7 @@ namespace PotentialProject.G1
                 BuildGuard.VerifyBuild(Paths.GameRootPath);
                 var run = RunSpec.Load(directory);
                 AddComponent<ProbeBehaviour>().Attach(new ProbeController(run, Log));
-                Log.LogInfo("G1 P0-only observer configured. Ctrl+Shift+F7 requests one diagnostic report.");
+                Log.LogInfo("G1 P1-only observer configured. Ctrl+Shift+F7 requests one diagnostic report.");
             }
             catch (Exception ex)
             {
@@ -45,11 +45,17 @@ namespace PotentialProject.G1
                 path.StartsWith(game + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("output_inside_game");
             CheckDirectory(path);
-            var result = JsonSerializer.Deserialize<RunSpec>(File.ReadAllText(Path.Combine(path, "g1-run.json")));
-            if (result == null || !P0Policy.Allows(result.Track) ||
-                !DateTime.TryParseExact(result.GameDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.None, out _))
-                throw new InvalidOperationException("p0_track_and_date_required");
+            var json = File.ReadAllText(Path.Combine(path, "g1-run.json"));
+            using (var document = JsonDocument.Parse(json))
+            {
+                var names = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                foreach (var property in document.RootElement.EnumerateObject())
+                    if ((property.Name != "Track" && property.Name != "GameDate") || !names.Add(property.Name))
+                        throw new InvalidOperationException("unexpected_p1_setting");
+            }
+            var result = JsonSerializer.Deserialize<RunSpec>(json);
+            if (result == null || !P1Identity.Allows(result.Track, result.GameDate))
+                throw new InvalidOperationException("p1_track_and_date_required");
             string diagnostic = Path.Combine(path, "diagnostic-only");
             System.IO.Directory.CreateDirectory(diagnostic);
             CheckDirectory(diagnostic);

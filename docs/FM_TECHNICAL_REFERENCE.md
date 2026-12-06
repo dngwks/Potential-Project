@@ -55,3 +55,9 @@ P1은 승인된 FM 공급 문맥에서 참조를 빌려 원위치 및 자체 루
 bbb5258 단일 실측에서 자체 노드의 직접 Get과 상대 Bind/Get 각각에 대해 선언 및 boxed payload가 SI.Core.DynamicNumber, 래퍼가 SI.Core.NumericTypedValue였다. TypedValue<DynamicNumber>.Value로 꺼낸 뒤 SignedWhole에서 GetLong, UnsignedWhole에서 GetULong, FloatingPoint에서 GetDouble을 사용했다. 731과 0, 음수, UInt32 경계, 2^53 초과 Int64, Int64 상한 초과 UInt64, 731.125가 원시값 및 표시 대조에서 모두 일치했다. System.String의 표시값이 숫자처럼 보여도 원시 숫자로 취급하지 않았으며, 누락 경로에서는 유효 키와 관리 null을 함께 관측했다. [P0 실측과 복원 내역](G1_RESULT.md#bbb5258--p0-단독-런타임-통과)
 
 이 결과의 검증 범위는 지원 빌드의 자체 스칼라와 해당 바인딩 수명주기다. TryGet<DynamicNumber> 대체 경로, Invalid 태그, 실제 선수 UID·구단·시즌 통계의 반환 타입 및 P1의 참조 이전은 후속 검증 항목이다.
+
+## P1 원래 문맥의 행 키 후보
+
+설치 SI.Bindable 관리 메타데이터에서 Bindings.Bind(ref Key, ref ReadOnlySpan<char>, Il2CppSystem.Object, ValueChangedCallback): Key를 확인했다. 경기 모드의 FM 제공 IList 요소 수집은 관리 IL 선례다. P1은 경기와 별개인 team.Players 후보의 IList를 관찰하고, 행 키를 그 명단 키 상대의 0부터 시작하는 숫자 세그먼트로 바인딩한다. 행 키 반환이 같은 FM IList 요소나 그 래퍼의 payload로 확인되는 경우에만 그 행에 상대적인 UniqueId와 DateOfBirth를 사용한다. 인덱스 문법, team.Players 노출 및 실제 UID·날짜 타입은 미검증이다. 화면 이동을 감지할 수 있는 범위는 관측한 월드·Bindings·명단 객체 및 요소 변화에 한정된다.
+
+P1 이전 대조는 자체 루트의 동일 참조 readback 및 신원 재검증을 수행한다. P0의 TypedValue<DynamicNumber>.Value와 Kind별 추출을 재사용한다. 생년월일은 GameDateFunctions.GetGameDate → GameDate.ToDateTime → Ticks로 읽는다. 동일 선수의 PersonReference(Int32) 비교는 별도 자체 루트에서 하고 세 단계 결과를 각각 보존한다.
