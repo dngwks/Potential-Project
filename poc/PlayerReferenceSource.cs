@@ -41,9 +41,10 @@ namespace PotentialProject.G1
         public string Path => "PersonReference(Int32)";
         public string Context => context;
 
-        public UidConstructedReferenceSource(int uid, string context, Func<bool> world)
+        public UidConstructedReferenceSource(uint uid, string context, Func<bool> world)
         {
-            this.uid = uid;
+            if (!ScalarNumber.SupportsInt32Constructor(uid)) throw new ArgumentOutOfRangeException(nameof(uid));
+            this.uid = checked((int)uid);
             this.context = context;
             this.world = world;
         }

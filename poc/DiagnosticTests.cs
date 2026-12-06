@@ -7,8 +7,53 @@ internal static class DiagnosticTests
 {
     private const int KnownUid = 2000386941;
 
+    private static void ScalarControlsOffline(Action<bool, string> check)
+    {
+        var boundary = ScalarNumber.Signed(9007199254740993L);
+        var unsigned = ScalarNumber.Unsigned(9223372036854775809UL);
+        check(boundary.ExactValue == "9007199254740993" && !boundary.TryExactReal(out _),
+            "signed exact representation beyond binary64 precision");
+        check(unsigned.ExactValue == "9223372036854775809" && !unsigned.TryExactReal(out _),
+            "unsigned exact representation above Int64");
+        check(!ScalarNumber.Unsigned(ulong.MaxValue).TryExactReal(out _) &&
+            !ScalarNumber.Signed(long.MaxValue).TryExactReal(out _) &&
+            ScalarNumber.Signed(long.MinValue).TryExactReal(out _), "binary64 integer overflow edges checked");
+        check(!ScalarNumber.Signed(-31).Matches(ScalarNumber.Unsigned(31)) &&
+            !ScalarNumber.Signed(0).Matches(ScalarNumber.Unsigned(0)), "sign and kind preserved including zero");
+        check(ScalarNumber.Floating(double.NaN) == null && ScalarNumber.Floating(double.NegativeInfinity) == null,
+            "nonfinite values rejected");
+        check(!ScalarNumber.Floating(-0d).Matches(ScalarNumber.Floating(0d)), "raw signed floating zero preserved");
+        check(ScalarNumber.Unsigned(uint.MaxValue).TryUid(out uint uid) && uid == uint.MaxValue &&
+            !ScalarNumber.SupportsInt32Constructor(uid) && ScalarNumber.SupportsInt32Constructor(int.MaxValue),
+            "UID representation exceeds Int32 constructor range");
+        check(!ScalarNumber.Signed(0).TryUid(out _) && !ScalarNumber.Signed(-1).TryUid(out _) &&
+            !ScalarNumber.Unsigned((ulong)uint.MaxValue + 1).TryUid(out _) &&
+            !ScalarNumber.Floating(731).TryUid(out _), "UID zero negative oversized and floating rejected");
+        var expected = ScalarNumber.Signed(731);
+        var observed = new ScalarRead { Status = "decoded", Number = ScalarNumber.Signed(0) };
+        check(observed.Compare(expected) == "value_mismatch" && observed.Compare(ScalarNumber.Unsigned(0)) == "number_kind_mismatch" &&
+            observed.Compare(ScalarNumber.Signed(0)) == "value_match", "decoded mismatch kind mismatch and actual zero separated");
+        string[] failures = { "managed_null", "typed_null", "number_invalid", "unsupported_type", "conversion_failed", "non_finite" };
+        check(failures.All(status => new ScalarRead { Status = status }.Compare(expected) == status),
+            "failed decoding never becomes raw value mismatch");
+        check(unsigned.CompareDisplay("9223372036854775809") == "display_match" &&
+            boundary.CompareDisplay("9007199254740992") == "display_mismatch" &&
+            expected.CompareDisplay("731.0") == "display_unparsed" &&
+            expected.CompareDisplay(null) == "display_missing", "display comparison independent and invariant");
+        string json = JsonSerializer.Serialize(unsigned);
+        check(json.Contains("\"9223372036854775809\"") && !json.Contains("\"Value\""),
+            "diagnostic JSON carries lossless text without boxing payload");
+        check(P0Policy.Allows("P0") && new[] { "A", "B", "P1", "P2", null }.All(track => !P0Policy.Allows(track)) &&
+            P0Policy.Missing("typed_null") && P0Policy.Missing("managed_null") && P0Policy.Missing("invalid_key") &&
+            !P0Policy.Missing("decoded"), "P0-only gate and missing-path control");
+        var report = new DiagnosticReport();
+        check(report.Schema == "potentialproject.g1.diagnostic/4" &&
+            !EvaluationInputBoundary.Allows(report.Schema, report.Usage, report.SourceStatus), "v4 diagnostics cannot enter evaluation");
+    }
+
     internal static void Run(Action<bool, string> check)
     {
+        ScalarControlsOffline(check);
         ReferenceExperiments(check);
         var world = new WorldSession();
         world.Observe(true, 1, 2, 10);

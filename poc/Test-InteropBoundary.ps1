@@ -52,6 +52,14 @@ try {
     if (@($bridge.Fields).Count -ne 1 -or $bridge.Fields[0].FieldType.FullName -ne $controller.FullName) {
         throw 'The Unity component must hold exactly one plain CLR controller reference.'
     }
+    $controls = $plugin.MainModule.GetType('PotentialProject.G1.ScalarControls')
+    $playerCalls = @(@($controller, $controls) | ForEach-Object Methods | Where-Object HasBody |
+        ForEach-Object { $_.Body.Instructions } | Where-Object {
+            $_.Operand -is [Mono.Cecil.MemberReference] -and
+            $_.Operand.DeclaringType.FullName -match 'PlayerProbe|PlayerReferenceSource|FmSource|SeasonCareerStatsReader'
+        })
+    if ($playerCalls.Count -ne 0) { throw 'The P0 execution path references player or season operations.' }
+    Write-Host 'PASS compiled P0 controller and scalar controls have no player or season operations'
     Write-Host 'PASS installed hide attribute and compiled Unity/CLR registration boundary'
 } finally {
     $plugin.Dispose()

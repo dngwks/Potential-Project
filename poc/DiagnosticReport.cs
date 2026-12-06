@@ -22,7 +22,7 @@ namespace PotentialProject.G1
 
     internal sealed class DiagnosticReport
     {
-        public string Schema => "potentialproject.g1.diagnostic/3";
+        public string Schema => "potentialproject.g1.diagnostic/4";
         public string Usage => "diagnostic_only";
         public string SourceStatus => "source_unverified";
         public string ContinuityCoverage => "observed_world_transitions_only";
@@ -39,6 +39,7 @@ namespace PotentialProject.G1
         public List<string> LoadCandidates { get; } = new List<string>();
         public List<ProbeObservation> Probes { get; } = new List<ProbeObservation>();
         public Dictionary<string, string> Experiments { get; } = new Dictionary<string, string>();
+        public List<ScalarControlResult> ScalarControls { get; } = new List<ScalarControlResult>();
         public BindingEvent[] BindingEvents { get; set; }
         public int DroppedBindingEvents { get; set; }
         public bool BindingCleanupFailed { get; set; }

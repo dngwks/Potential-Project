@@ -46,16 +46,23 @@ namespace PotentialProject.G1
 
         public string SetChecked(string name, TypedValue value, Func<TypedValue, bool> matches)
         {
+            if (!TrySetReadback(name, value, out var returned)) return BindingControl.SetOutcome(false, false);
+            return BindingControl.SetOutcome(true, matches(returned));
+        }
+
+        public bool TrySetReadback(string name, TypedValue value, out TypedValue returned)
+        {
             Bindings.Key key;
             try { key = SetLocalKey(name, value); }
             catch (Exception ex) { trace?.Add(name, "set_failed", ex.GetType().Name); throw; }
             bool valid = key.IsValid();
             trace?.Add(name, "set", valid ? "valid_key" : "invalid_key");
-            if (!valid) return BindingControl.SetOutcome(false, false);
-            var returned = bindings.Get(ref key);
+            returned = null;
+            if (!valid) return false;
+            returned = bindings.Get(ref key);
             trace?.Add(name, "set_readback", BindingControl.Classify(true, returned != null,
                 returned != null && returned.IsNull), returned?.DataType?.FullName);
-            return BindingControl.SetOutcome(true, matches(returned));
+            return true;
         }
 
         public ValueLease Bind(string name, bool global = false)
@@ -116,11 +123,17 @@ namespace PotentialProject.G1
             }
             public TypedValue Get()
             {
+                var value = GetRaw();
+                return LastState == "value_present" ? value : null;
+            }
+
+            public TypedValue GetRaw()
+            {
                 bool valid = live && key.IsValid();
                 var value = valid ? bindings.Get(ref key) : null;
                 LastState = BindingControl.Classify(valid, value != null, value != null && value.IsNull);
                 trace?.Add(path, "get", LastState, value?.DataType?.FullName);
-                return LastState == "value_present" ? value : null;
+                return value;
             }
             public void Dispose()
             {
@@ -197,22 +210,19 @@ namespace PotentialProject.G1
 
         internal static FieldRead ReadNumber(TypedValue value, FieldKind kind)
         {
-            if (value == null || value.IsNull) return FieldRead.FromValue(kind, null);
-            var numeric = value.TryCast<NumericTypedValue>();
-            if (numeric == null) return new FieldRead("invalid_type");
-            string type = value.DataType?.FullName;
-            if (type == "System.Byte" || type == "System.SByte" || type == "System.Int16" ||
-                type == "System.UInt16" || type == "System.Int32" || type == "System.UInt32" ||
-                type == "System.Int64" || type == "System.UInt64")
-            {
-                if (kind == FieldKind.Real || kind == FieldKind.SignedReal)
-                    return numeric.TryGet<double>(out var real) ? FieldRead.FromValue(kind, real) : new FieldRead("invalid_type");
-                return numeric.TryGet<long>(out var whole) ? FieldRead.FromValue(kind, whole) : new FieldRead("invalid_type");
-            }
-            if ((kind == FieldKind.Real || kind == FieldKind.SignedReal) &&
-                (type == "System.Double" || type == "System.Single") && numeric.TryGet<double>(out var number))
-                return FieldRead.FromValue(kind, number);
-            return new FieldRead("invalid_type");
+            var read = FmNumberDecoder.Read(value);
+            if (read.Status == "managed_null" || read.Status == "typed_null") return FieldRead.FromValue(kind, null);
+            if (read.Status != "decoded") return new FieldRead(read.Status);
+            var number = read.Number;
+            if (kind == FieldKind.Real || kind == FieldKind.SignedReal)
+                return number.TryExactReal(out double real) ? FieldRead.FromValue(kind, real) : new FieldRead("precision_loss");
+            if (kind == FieldKind.Id)
+                return number.TryUid(out uint uid) && uid <= int.MaxValue
+                    ? FieldRead.FromValue(kind, (long)uid) : new FieldRead("invalid_value");
+            if (number.Value is long signed) return FieldRead.FromValue(kind, signed);
+            if (number.Value is ulong unsigned && unsigned <= int.MaxValue)
+                return FieldRead.FromValue(kind, (long)unsigned);
+            return new FieldRead("invalid_value");
         }
 
         private sealed class ListLease : IListLease
