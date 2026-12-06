@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+
+namespace PotentialProject.G1
+{
+    internal sealed class Sample
+    {
+        public double? Value { get; set; }
+        public string Status { get; set; }
+        public string Source { get; set; }
+        public string Unit { get; set; }
+
+        public static Sample Read(double? value, string source, string unit, bool candidate)
+        {
+            string status = !value.HasValue ? "unavailable" :
+                double.IsNaN(value.Value) || double.IsInfinity(value.Value) ? "unverified_mapping" :
+                candidate || (value.Value < 0 && unit != "xgp") ? "unverified_mapping" :
+                value.Value == 0 ? "actual_zero" : "observed";
+            return new Sample
+            {
+                Value = value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value) ? value : null,
+                Source = source, Unit = unit, Status = status
+            };
+        }
+    }
+
+    internal sealed class StatsRow
+    {
+        public string Source { get; set; }
+        public string Status { get; set; }
+        public int Index { get; set; }
+        public string Scope { get; set; }
+        public string SeasonIdentityStatus { get; set; } = "unverified_mapping";
+        public string LeagueLoadState { get; set; } = "unknown";
+        public string MatchDetail { get; set; } = "unknown";
+        public Dictionary<string, Sample> Fields { get; } = new Dictionary<string, Sample>();
+    }
+
+    internal sealed class PlayerResult
+    {
+        public string Target { get; set; }
+        public int? RequestedUid { get; set; }
+        public int? ReturnedUid { get; set; }
+        public double? TeamId { get; set; }
+        public double? ClubId { get; set; }
+        public string DateOfBirth { get; set; }
+        public string Status { get; set; }
+        public string Reason { get; set; }
+        public double ElapsedMs { get; set; }
+        public int BindingReads { get; set; }
+        public bool StopBatch { get; set; }
+        public List<StatsRow> Rows { get; } = new List<StatsRow>();
+    }
+
+    internal interface IPlayerSource
+    {
+        PlayerResult Read(int uid);
+    }
+
+    internal static class Collector
+    {
+        public static readonly string[] Names =
+            { "Chigwada", "Odegaard", "Porter", "Martinelli", "Hauge" };
+
+        public static int?[] Targets(int? odegaard, int? martinelli, int? hauge)
+        {
+            var uids = new int?[] { 2000386941, odegaard, 2000407543, martinelli, hauge };
+            var present = uids.Where(uid => uid.HasValue).ToArray();
+            if (present.Any(uid => uid <= 0) || present.Distinct().Count() != present.Length)
+                throw new ArgumentException("Target UIDs must be positive and distinct.");
+            return uids;
+        }
+
+        public static PlayerResult Collect(IPlayerSource source, int index, int? uid)
+        {
+            var timer = Stopwatch.StartNew();
+            var result = new PlayerResult { Status = "uid_unconfirmed" };
+            if (uid.HasValue)
+            {
+                try
+                {
+                    result = source.Read(uid.Value);
+                    if (result.ReturnedUid.HasValue && result.ReturnedUid != uid)
+                    {
+                        result.Rows.Clear();
+                        result.Status = "uid_mismatch";
+                        result.StopBatch = true;
+                    }
+                }
+                catch (TimeoutException)
+                {
+                    result.Status = "timeout";
+                    result.StopBatch = true;
+                }
+                catch (Exception ex)
+                {
+                    result.Status = "query_failed";
+                    result.Reason = ex.GetType().Name;
+                    result.StopBatch = true;
+                }
+            }
+            result.Target = Names[index];
+            result.RequestedUid = uid;
+            result.ElapsedMs = timer.Elapsed.TotalMilliseconds;
+            return result;
+        }
+
+        public static double? Percentile(IEnumerable<double> samples, double fraction)
+        {
+            var ordered = samples.OrderBy(value => value).ToArray();
+            if (ordered.Length == 0) return null;
+            return ordered[(int)Math.Ceiling(ordered.Length * fraction) - 1];
+        }
+    }
+}
