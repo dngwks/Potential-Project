@@ -25,6 +25,7 @@ namespace PotentialProject.G1
                 VerifyBuild();
                 var behaviour = AddComponent<ProbeBehaviour>();
                 behaviour.Configure(run, Log);
+                Log.LogInfo("G1 ready. Ctrl+Shift+F7 runs one read-only batch.");
             }
             catch (Exception ex)
             {
@@ -126,7 +127,9 @@ namespace PotentialProject.G1
             if (run == null) return;
             if (results == null)
             {
-                if (Keyboard.current?.f8Key.wasPressedThisFrame != true) return;
+                var keyboard = Keyboard.current;
+                if (keyboard == null || !keyboard.ctrlKey.isPressed || !keyboard.shiftKey.isPressed ||
+                    !keyboard.f7Key.wasPressedThisFrame) return;
                 results = new System.Collections.Generic.List<PlayerResult>();
                 total = Stopwatch.StartNew();
             }
