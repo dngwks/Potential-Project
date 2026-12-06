@@ -11,6 +11,7 @@ namespace PotentialProject.G1
         public string Status { get; set; }
         public string Source { get; set; }
         public string Unit { get; set; }
+        public string Stage { get; set; }
 
         public static Sample Read(double? value, string source, string unit, bool candidate)
         {
@@ -52,6 +53,7 @@ namespace PotentialProject.G1
         public int BindingReads { get; set; }
         public bool StopBatch { get; set; }
         public List<StatsRow> Rows { get; } = new List<StatsRow>();
+        public Dictionary<string, string> StageStatuses { get; } = new Dictionary<string, string>();
     }
 
     internal interface IPlayerSource

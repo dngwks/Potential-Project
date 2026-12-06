@@ -1,5 +1,5 @@
 using System;
-using System.Diagnostics;
+using System.Collections.Generic;
 using FM.UI;
 using FM.UI.VisualFunctions;
 using Il2CppInterop.Runtime;
@@ -14,257 +14,189 @@ namespace PotentialProject.G1
         private readonly Bindings bindings;
         private Bindings.Key root;
         private readonly Il2CppSystem.Object owner = new Il2CppSystem.Object();
-        private readonly Bindings.ValueChangedCallback callback;
-        public int Reads { get; private set; }
 
         public ProbeBindings(Bindings bindings)
         {
             this.bindings = bindings;
-            callback = DelegateSupport.ConvertDelegate<Bindings.ValueChangedCallback>(
-                new Action<Bindings.Key, TypedValue>((key, value) => { }));
             var path = Span("potentialProjectG1_" + Guid.NewGuid().ToString("N"));
-            root = bindings.Create(ref path,
-                Bindings.NodeFlags.Default);
+            root = bindings.Create(ref path, Bindings.NodeFlags.Default);
         }
 
-        private static Il2CppSystem.ReadOnlySpan<char> Span(string path)
-        {
-            return new Il2CppSystem.ReadOnlySpan<char>(new Il2CppStructArray<char>(path.ToCharArray()));
-        }
+        private static Il2CppSystem.ReadOnlySpan<char> Span(string path) =>
+            new Il2CppSystem.ReadOnlySpan<char>(new Il2CppStructArray<char>(path.ToCharArray()));
 
-        // Set only probe-owned binding nodes. Never call a setter on a game reference.
+        // Only probe-owned nodes may be set.
         public void SetLocal(string name, TypedValue value)
         {
             var path = Span(name);
             bindings.Set(ref root, ref path, value, Bindings.NodeFlags.Default, Bindings.SetFlags.Default);
         }
 
-        public T Read<T>(string path, Func<TypedValue, T> decode, bool global = false)
+        public ValueLease Bind(string name, bool global = false)
         {
-            var span = Span(path);
-            var key = global ? bindings.Bind(ref span, owner, callback)
-                : bindings.Bind(ref root, ref span, owner, callback);
-            Reads++;
+            var path = Span(name);
+            var lease = new ValueLease(bindings);
             try
             {
-                var value = bindings.Get(ref key);
-                return value == null || value.IsNull ? default(T) : decode(value);
+                var key = global ? bindings.Bind(ref path, owner, lease.Callback)
+                    : bindings.Bind(ref root, ref path, owner, lease.Callback);
+                lease.Attach(key);
+                return lease;
             }
-            finally
+            catch { lease.Dispose(); throw; }
+        }
+
+        public void Dispose() => bindings.Remove(ref root);
+
+        internal sealed class ValueLease : IDisposable
+        {
+            private readonly Bindings bindings;
+            private Bindings.Key key;
+            private bool live;
+            private readonly BindingNotification notification = new BindingNotification();
+            public Bindings.ValueChangedCallback Callback { get; }
+
+            public ValueLease(Bindings bindings)
             {
-                bindings.Unbind(ref key, callback);
+                this.bindings = bindings;
+                Callback = DelegateSupport.ConvertDelegate<Bindings.ValueChangedCallback>(
+                    new Action<Bindings.Key, TypedValue>((ignored, value) => notification.Signal()));
+            }
+
+            public void Attach(Bindings.Key value) { key = value; live = true; }
+            public TypedValue Get()
+            {
+                if (!live) throw new ObjectDisposedException(nameof(ValueLease));
+                // Notification is only a hint. Get is still required on every sampled frame.
+                notification.Take();
+                var value = bindings.Get(ref key);
+                return value == null || value.IsNull ? null : value;
+            }
+            public void Dispose()
+            {
+                notification.Close();
+                if (!live) return;
+                live = false;
+                bindings.Unbind(ref key, Callback);
             }
         }
 
         public static string Date(TypedValue value)
         {
+            if (value == null) return null;
             var date = FM.GamePlugin.GameDate.ToDateTime(GameDateFunctions.GetGameDate(value));
             var managed = new System.DateTime(date.Ticks);
-            return managed.Year >= 1900 && managed.Year < 2200 ? managed.ToString("yyyy-MM-dd") : null;
+            return managed.Year >= 1900 && managed.Year < 2200
+                ? managed.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) : null;
         }
-
-        public void Dispose() => bindings.Remove(ref root);
     }
 
-    internal sealed class FmSource : IPlayerSource
+    internal sealed class FmSource : IPlayerBindings
     {
-        private readonly Bindings bindings;
-        private readonly Stopwatch timer = new Stopwatch();
-        private const int MaxRows = 128;
+        private readonly ProbeBindings probe;
 
-        public FmSource(Bindings bindings) => this.bindings = bindings;
-
-        public PlayerResult Read(int uid)
+        public FmSource(Bindings bindings, int uid)
         {
-            timer.Restart();
-            using (var probe = new ProbeBindings(bindings))
-            {
-                var result = new PlayerResult();
-                try
-                {
-                    var person = new PersonReference(uid);
-                    probe.SetLocal("person", TypedValue.Create<Il2CppSystem.Object>(person));
-                    var returned = Number(probe, "person.UniqueId");
-                    if (!returned.HasValue || returned <= 0 || returned > int.MaxValue ||
-                        returned != Math.Truncate(returned.Value))
-                    {
-                        result.Status = "uid_unresolved";
-                        result.Reason = "person.UniqueId";
-                        return result;
-                    }
-
-                    result.ReturnedUid = (int)returned.Value;
-                    if (result.ReturnedUid != uid) return result;
-
-                    result.TeamId = Number(probe, "person.Team.UniqueId");
-                    result.ClubId = Number(probe, "person.Team.Club.UniqueId");
-                    try { result.DateOfBirth = probe.Read("person.DateOfBirth", ProbeBindings.Date); }
-                    catch (Exception ex) { result.Reason = "person.DateOfBirth:" + ex.GetType().Name; }
-                    if (result.DateOfBirth == null && result.Reason == null)
-                        result.Reason = "person.DateOfBirth:unavailable";
-
-                    ReadRows(probe, result, "SeasonStatsList", "competition_candidate", "", false);
-                    if (!result.StopBatch)
-                        ReadRows(probe, result, "CareerStatsPerSeason", "career_season_team", "SeasonStats.", true);
-                    if (!result.StopBatch)
-                        ReadRows(probe, result, "CareerStatsPerSeasonLeagueOnly", "career_league_category",
-                            "SeasonStatLeagueOnly.", true);
-                    result.Status = result.StopBatch ? "collection_changed" : "uid_resolved";
-                    return result;
-                }
-                catch (TimeoutException)
-                {
-                    result.Status = "timeout";
-                    result.Reason = "cooperative_player_budget";
-                    result.StopBatch = true;
-                    return result;
-                }
-                catch (Exception ex)
-                {
-                    result.Status = "query_failed";
-                    result.Reason = ex.GetType().Name;
-                    result.StopBatch = true;
-                    return result;
-                }
-                finally
-                {
-                    result.BindingReads = probe.Reads;
-                }
-            }
+            probe = new ProbeBindings(bindings);
+            try { probe.SetLocal("person", TypedValue.Create<Il2CppSystem.Object>(new PersonReference(uid))); }
+            catch { probe.Dispose(); throw; }
         }
 
-        private void Budget()
-        {
-            if (timer.ElapsedMilliseconds >= 250)
-                throw new TimeoutException("Cooperative per-player budget exceeded.");
-        }
+        public IFieldLease Bind(string path, FieldKind kind) => new FieldLease(probe.Bind(path), kind);
+        public IListLease BindList(string path) => new ListLease(probe, probe.Bind(path));
+        public void Dispose() => probe.Dispose();
 
-        private double? Number(ProbeBindings probe, string path)
+        private sealed class FieldLease : IFieldLease
         {
-            Budget();
-            return probe.Read<double?>(path, value =>
+            private readonly ProbeBindings.ValueLease lease;
+            private readonly FieldKind kind;
+            public FieldLease(ProbeBindings.ValueLease lease, FieldKind kind) { this.lease = lease; this.kind = kind; }
+
+            public FieldRead Read()
             {
+                var value = lease.Get();
+                if (value == null) return FieldRead.FromValue(kind, null);
+                if (kind == FieldKind.Date)
+                {
+                    var date = ProbeBindings.Date(value);
+                    return date == null ? new FieldRead("invalid_value") : FieldRead.FromValue(kind, date);
+                }
                 var numeric = value.TryCast<NumericTypedValue>();
-                if (numeric != null && numeric.TryGet<double>(out var number)) return number;
-                if (value.TryGet<bool>(out var flag)) return flag ? 1d : 0d;
-                return null;
-            });
+                if (numeric == null) return new FieldRead("invalid_type");
+                string type = value.DataType?.FullName;
+                if (type == "System.Byte" || type == "System.SByte" || type == "System.Int16" ||
+                    type == "System.UInt16" || type == "System.Int32" || type == "System.UInt32" ||
+                    type == "System.Int64" || type == "System.UInt64")
+                {
+                    if (kind == FieldKind.Real || kind == FieldKind.SignedReal)
+                        return numeric.TryGet<double>(out var real) ? FieldRead.FromValue(kind, real) : new FieldRead("invalid_type");
+                    return numeric.TryGet<long>(out var whole) ? FieldRead.FromValue(kind, whole) : new FieldRead("invalid_type");
+                }
+                if ((kind == FieldKind.Real || kind == FieldKind.SignedReal) &&
+                    (type == "System.Double" || type == "System.Single") && numeric.TryGet<double>(out var number))
+                    return FieldRead.FromValue(kind, number);
+                return new FieldRead("invalid_type");
+            }
+
+            public void Dispose() => lease.Dispose();
         }
 
-        private void ReadRows(ProbeBindings probe, PlayerResult result, string listName, string scope,
-            string prefix, bool historical)
+        private sealed class ListLease : IListLease
         {
-            Budget();
-            Il2CppSystem.Collections.IList list;
-            try
+            private readonly ProbeBindings probe;
+            private readonly ProbeBindings.ValueLease lease;
+            private readonly Dictionary<int, Il2CppSystem.Object> rows = new Dictionary<int, Il2CppSystem.Object>();
+            private Il2CppSystem.Object snapshot;
+            private Il2CppSystem.Collections.IList list;
+            private Il2CppSystem.Collections.ICollection collection;
+            private int count;
+
+            public ListLease(ProbeBindings probe, ProbeBindings.ValueLease lease)
             {
-                list = probe.Read("person." + listName,
-                    value => value.Get()?.TryCast<Il2CppSystem.Collections.IList>());
-            }
-            catch (Exception ex)
-            {
-                result.Rows.Add(new StatsRow
-                {
-                    Source = "person." + listName, Scope = scope, Index = -1,
-                    Status = "query_failed:" + ex.GetType().Name
-                });
-                return;
-            }
-            var collection = list?.TryCast<Il2CppSystem.Collections.ICollection>();
-            int count = collection?.Count ?? -1;
-            if (count <= 0 || count > MaxRows)
-            {
-                result.Rows.Add(new StatsRow
-                {
-                    Source = "person." + listName, Scope = scope, Index = -1,
-                    Status = count < 0 ? "unavailable" : count == 0 ? "row_missing" : "row_limit"
-                });
-                return;
+                this.probe = probe;
+                this.lease = lease;
             }
 
-            for (int index = 0; index < count; index++)
+            public int Count()
             {
-                Budget();
-                var row = new StatsRow { Source = "person." + listName, Scope = scope, Index = index, Status = "observed_row" };
-                result.Rows.Add(row);
-                if (collection.Count != count)
-                {
-                    row.Status = "collection_changed";
-                    result.StopBatch = true;
-                    return;
-                }
+                var value = lease.Get();
+                if (value == null) return -1;
+                snapshot = value.Get();
+                list = snapshot?.TryCast<Il2CppSystem.Collections.IList>();
+                collection = snapshot?.TryCast<Il2CppSystem.Collections.ICollection>();
+                if (list == null || collection == null) return -2;
+                count = collection.Count;
+                return count;
+            }
+
+            public bool ContainsSameList()
+            {
+                var current = lease.Get()?.Get();
+                return current != null && Il2CppSystem.Object.ReferenceEquals(snapshot, current) &&
+                    collection.Count == count;
+            }
+
+            public bool Select(int index)
+            {
                 var item = list[index];
-                if (item == null)
-                {
-                    row.Status = "row_missing";
-                    continue;
-                }
+                rows.Add(index, item);
+                if (item == null) return false;
                 probe.SetLocal("stats", item.TryCast<TypedValue>() ?? TypedValue.Create<Il2CppSystem.Object>(item));
-                try
-                {
-                    AddMetadata(probe, row, historical);
-                    Add(probe, row, "appearances", "Appearances", "matches");
-                    Add(probe, row, "goals", "Goals", "count");
-                    Add(probe, row, "assists", prefix + "Assists", "count");
-                    Add(probe, row, "rating", prefix + "AverageRating", "rating", !historical);
-                    if (!historical) Add(probe, row, "clean_sheets", "CleanSheets", "matches");
-                    Add(probe, row, "minutes_candidate", prefix + "MinutesPlayed", "minutes", true);
-                    Add(probe, row, "rated_matches_candidate", prefix + "RatedGames", "matches", true);
-                    Add(probe, row, "xa_candidate", prefix + "ExpectedAssists", "xa", true);
-                    Add(probe, row, "xg_candidate", prefix + "ExpectedGoals", "xg", true);
-                    Add(probe, row, "xgp_candidate", prefix + "ExpectedGoalsPrevented", "xgp", true);
-                    Add(probe, row, "progressive_passes_candidate", prefix + "ProgressivePasses", "count", true);
-                    Add(probe, row, "progressive_passes_per90_candidate", prefix + "ProgressivePassesPer90", "per90", true);
-                    Add(probe, row, "interceptions_candidate", prefix + "Interceptions", "count", true);
-                    Add(probe, row, "tackle_attempts_candidate", prefix + "TackleAttempts", "count", true);
-                    Add(probe, row, "tackle_completions_candidate", prefix + "TackleCompleted", "count", true);
-                    Add(probe, row, "pass_attempts_candidate", prefix + "PassesAttempted", "count", true);
-                    Add(probe, row, "pass_completions_candidate", prefix + "PassesCompleted", "count", true);
-                    Add(probe, row, "saves_candidate", prefix + "Saves", "count", true);
-                    Add(probe, row, "save_percentage_candidate", prefix + "TotalSavePercentage", "percent_candidate", true);
-                    Add(probe, row, "shots_faced_candidate", prefix + "ShotsFaced", "count", true);
-                    Add(probe, row, "shots_on_target_faced_candidate", prefix + "ShotsOnTargetFaced", "count", true);
-                }
-                catch (TimeoutException)
-                {
-                    row.Status = "partial";
-                    throw;
-                }
-                finally
-                {
-                    probe.SetLocal("stats", TypedValue.Null);
-                }
+                return true;
             }
-        }
 
-        private void AddMetadata(ProbeBindings probe, StatsRow row, bool historical)
-        {
-            if (historical)
+            public bool SameRow(int index)
             {
-                Add(probe, row, "season_year", "SeasonYear", "year");
-                Add(probe, row, "club_id", "Team.Club.UniqueId", "id");
-                Add(probe, row, "team_is_nation_candidate", "Team.IsNation", "flag", true);
+                var current = list[index];
+                var previous = rows[index];
+                return previous == null ? current == null :
+                    current != null && Il2CppSystem.Object.ReferenceEquals(previous, current);
             }
-            else
-            {
-                Add(probe, row, "competition_unique_id", "Competition.UniqueId", "reference_id");
-                Add(probe, row, "competition_is_friendly", "Competition.IsFriendly", "flag");
-                Add(probe, row, "club_id_candidate", "Team.Club.UniqueId", "id", true);
-                Add(probe, row, "season_year_candidate", "SeasonYear", "year", true);
-                Add(probe, row, "season_instance_candidate", "Season.UniqueId", "reference_id", true);
-                Add(probe, row, "stage_candidate", "Stage.UniqueId", "reference_id", true);
-            }
-        }
 
-        private void Add(ProbeBindings probe, StatsRow row, string name, string path, string unit, bool candidate = false)
-        {
-            try
+            public void Dispose()
             {
-                row.Fields.Add(name, Sample.Read(Number(probe, "stats." + path), path, unit, candidate));
-            }
-            catch (Exception ex) when (!(ex is TimeoutException))
-            {
-                row.Fields.Add(name, new Sample { Source = path, Unit = unit, Status = "query_failed:" + ex.GetType().Name });
+                try { if (rows.Count != 0) probe.SetLocal("stats", TypedValue.Null); }
+                finally { lease.Dispose(); }
             }
         }
     }

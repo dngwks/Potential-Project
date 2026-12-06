@@ -77,8 +77,9 @@ function Build-Assembly($Name, $Sources, $References) {
     }
 }
 
+$diagnosticSources = @('Collector.cs', 'PlayerProbe.cs', 'WorldSession.cs', 'DiagnosticReport.cs')
 if ($Test) {
-    [byte[]]$bytes = Build-Assembly 'G1.OfflineTests' @('Collector.cs', 'Tests.cs') $platform
+    [byte[]]$bytes = Build-Assembly 'G1.OfflineTests' ($diagnosticSources + @('Tests.cs', 'DiagnosticTests.cs')) $platform
     $assembly = [Reflection.Assembly]::Load($bytes)
     $assembly.GetType('Tests').GetMethod('Run').Invoke($null, $null)
 }
@@ -92,5 +93,5 @@ $gameReferences = @(
         Join-Path $core "$name.dll"
     }
 )
-Build-Assembly 'PotentialProject.G1' @('Collector.cs', 'FmSource.cs', 'Plugin.cs') ($platform + $gameReferences)
+Build-Assembly 'PotentialProject.G1' ($diagnosticSources + @('BuildGuard.cs', 'FmSource.cs', 'ManagedWorldObserver.cs', 'Plugin.cs')) ($platform + $gameReferences)
 Write-Host "Compiled $output/PotentialProject.G1.dll"

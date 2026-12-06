@@ -85,6 +85,7 @@ internal static class Tests
                 rows[1].GetProperty("Fields").GetProperty("appearances").GetProperty("Value").GetDouble() == 29,
                 "Martinelli synthetic current zero and history stay separate through JSON serialization");
         }
+        DiagnosticTests.Run(Check);
         Console.WriteLine(passed + " offline checks passed.");
     }
 }
