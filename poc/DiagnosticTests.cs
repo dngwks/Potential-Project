@@ -9,6 +9,7 @@ internal static class DiagnosticTests
 
     internal static void Run(Action<bool, string> check)
     {
+        ReferenceExperiments(check);
         var world = new WorldSession();
         world.Observe(true, 1, 2, 10);
         world.Observe(true, 1, 2, 10);
@@ -152,6 +153,107 @@ internal static class DiagnosticTests
             "future input contract rejects diagnostics, relabeling and absent source evidence");
     }
 
+    private static void ReferenceExperiments(Action<bool, string> check)
+    {
+        check(BindingControl.Classify(false, false, false) == "invalid_key" &&
+            BindingControl.Classify(true, false, false) == "managed_null" &&
+            BindingControl.Classify(true, true, true) == "typed_null" &&
+            BindingControl.Classify(true, true, false) == "value_present", "binding key and null forms remain distinct");
+        check(BindingControl.SetOutcome(false, false) == "set_key_invalid" &&
+            BindingControl.SetOutcome(true, false) == "readback_mismatch", "Set failure distinguished from readback mismatch");
+        check(BindingControl.Passes("readback_match", true, "typed_null") &&
+            !BindingControl.Passes("readback_mismatch", true, "typed_null") &&
+            !BindingControl.Passes("readback_match", true, "value_present"), "experiment 0 requires both controls");
+        var trace = new BindingTrace();
+        trace.MarkFrame(5);
+        var callback = new BindingCallbackTrace(trace, "person.UniqueId");
+        callback.Signal(true);
+        callback.Publish();
+        callback.Signal(false);
+        callback.Close();
+        trace.MarkFrame(6);
+        callback.Signal(true);
+        check(trace.Snapshot().Select(e => e.Operation).SequenceEqual(new[] { "callback_during_bind", "callback", "late_callback" }) &&
+            trace.Snapshot().Last().Frame == 6, "callback trace preserves synchronous, published and late delivery");
+        trace.Add("list", "cleanup_failed", "fixture");
+        check(trace.CleanupFailed, "cleanup failure is surfaced in binding evidence");
+        var rows = new[] { new object(), new object() };
+        var snapshot = new RosterSnapshot<object>(rows.Length, i => rows[i], ReferenceEquals);
+        rows[1] = new object();
+        check(snapshot.Matches(0, rows.Length, i => rows[i]) &&
+            !snapshot.MatchesAll(rows.Length, i => rows[i]), "same-length replacement detected behind selected element");
+        bool current = true;
+        var scoped = new ScopedReference<object>(new object(), () => current);
+        check(scoped.IsCurrent(), "reference is usable within its original context");
+        current = false;
+        bool refused = false;
+        try { _ = scoped.Value; }
+        catch (InvalidOperationException) { refused = true; }
+        scoped.Dispose();
+        current = true;
+        check(refused && !scoped.IsCurrent(), "world or context change and disposal invalidate the reference");
+        check(!ReferenceExperimentGate.MayReadStats(false, true, true, false) &&
+            !ReferenceExperimentGate.MayReadStats(true, false, true, false) &&
+            !ReferenceExperimentGate.MayReadStats(true, true, false, false) &&
+            !ReferenceExperimentGate.MayReadStats(true, true, true, true) &&
+            ReferenceExperimentGate.MayReadStats(true, true, true, false), "stats require controls and current FM identity, not direct UID success");
+
+        var expected = new ExpectedPlayerIdentity { Uid = KnownUid, ClubId = 14, BirthDate = "2000-05-01" };
+        check(ReferenceExperimentGate.VerifyIdentity(expected, new PlayerResult { ReturnedUid = KnownUid }) == "identity_evidence_unavailable" &&
+            ReferenceExperimentGate.VerifyIdentity(expected, new PlayerResult { ReturnedUid = KnownUid, ClubId = 15,
+                DateOfBirth = expected.BirthDate }) == "identity_mismatch", "matching UID does not replace independent evidence");
+        var input = new FakeBindings();
+        using (var probe = new PlayerProbe(input, ReadMode.Immediate, KnownUid, "fixture", () => true,
+            expected: expected, identityOnly: true))
+        {
+            Drain(probe);
+            check(probe.Result.Status == "identity_verified" && input.OpenLists == 0,
+                "experiment 1 verifies identity without touching statistics");
+        }
+
+        var selection = new StatsSelection { CompetitionId = 14, ClubId = 14, StageId = 14,
+            SeasonYear = 2027, Appearances = 34, Goals = 7, Assists = 12 };
+        input = new FakeBindings { Values = path =>
+            path == "stats.SeasonYear" ? 2027L : path == "stats.Appearances" ? 34L :
+            path == "stats.Goals" ? 7L : path == "stats.Assists" ? 12L :
+            path == "stats.MinutesPlayed" ? 2550L : (object)null };
+        using (var probe = new PlayerProbe(input, ReadMode.Immediate, KnownUid, "fixture", () => true,
+            expected: expected, selection: selection))
+        {
+            Drain(probe);
+            var row = probe.Result.Rows.Single();
+            check(probe.Result.Status == "candidate_metrics_read" && input.OpenLists == 1 &&
+                row.Fields["minutes_candidate"].Status == "unverified_mapping",
+                "experiment 3 reads one matching competition without promoting candidate minutes");
+        }
+        input = new FakeBindings { Values = path => path == "stats.SeasonYear" ? 2026L : (object)null };
+        using (var probe = new PlayerProbe(input, ReadMode.Immediate, KnownUid, "fixture", () => true,
+            expected: expected, selection: selection))
+        {
+            Drain(probe);
+            check(probe.Result.Status == "scope_unverified" &&
+                !probe.Result.Rows.Single().Fields.ContainsKey("appearances"),
+                "scope mismatch blocks basic and advanced reads");
+        }
+        input = new FakeBindings { Values = path => path == "stats.SeasonYear" ? 2027L : (object)null };
+        using (var probe = new PlayerProbe(input, ReadMode.Immediate, KnownUid, "fixture", () => true,
+            expected: expected, selection: selection))
+        {
+            Drain(probe);
+            check(probe.Result.Status == "basic_reference_not_matched" &&
+                !probe.Result.Rows.Single().Fields.ContainsKey("minutes_candidate"),
+                "basic comparison failure blocks minutes and advanced reads");
+        }
+
+        using (var probe = new PlayerProbe(new FakeBindings { FailCleanup = true }, ReadMode.Immediate,
+            KnownUid, "fixture", () => true, expected: expected, identityOnly: true))
+        {
+            Drain(probe);
+            check(probe.StopBatch && probe.Result.Reason.StartsWith("cleanup_failed:", StringComparison.Ordinal),
+                "reference owner cleanup failure blocks later experiments");
+        }
+    }
+
     private static void Drain(PlayerProbe probe)
     {
         for (int i = 0; i < 256 && !probe.Finished; i++) probe.Tick();
@@ -163,6 +265,8 @@ internal static class DiagnosticTests
         public long Uid = KnownUid;
         public int DelayUid;
         public bool ReplaceRow;
+        public bool FailCleanup;
+        public Func<string, object> Values;
         public int OpenFields, ClosedFields, OpenLists, ClosedLists, ClosedOwner;
 
         public IFieldLease Bind(string path, FieldKind kind)
@@ -176,7 +280,7 @@ internal static class DiagnosticTests
                     kind == FieldKind.Date ? "2000-05-01" :
                     path.Contains("MinutesPlayed") ? null :
                     kind == FieldKind.Count ? (object)0L : (object)1.5d;
-                return FieldRead.FromValue(kind, value);
+                return FieldRead.FromValue(kind, Values?.Invoke(path) ?? value);
             }, () => ClosedFields++);
         }
 
@@ -186,7 +290,11 @@ internal static class DiagnosticTests
             return new List(this, path == "person.SeasonStatsList" ? 1 : 0);
         }
 
-        public void Dispose() => ClosedOwner++;
+        public void Dispose()
+        {
+            ClosedOwner++;
+            if (FailCleanup) throw new InvalidOperationException("fixture");
+        }
 
         private sealed class Field : IFieldLease
         {

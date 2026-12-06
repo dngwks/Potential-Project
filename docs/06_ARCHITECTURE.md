@@ -4,6 +4,7 @@
 - FMAdapter: 지원 빌드 확인, 날짜/세이브 식별, UID 참조, 현재·과거 시즌/리그/팀 조회. 현재 연구의 Windows x64 BepInEx Unity IL2CPP C# 후보; 빌드별 구조 검증. 독립 구현, 타 플러그인 의존 필수화 금지.
 - G1 검증 경로는 BuildGuard, WorldSession, SaveEvidence, PlayerProbe, DiagnosticReport로 구성한다. WorldSession은 로드 전환과 실행 내부 세대를, SaveEvidence는 기대 파일과 관측 로드의 상관을 담당한다. 로드 출처(A)와 읽기 전용 선수 접근(B)을 독립 검증하고, 같은 월드 세대에서 통합 검증(C)한다. 증거 등급과 실패 동작은 [12 G1-A/B/C 설계](12_G1_VALIDATION_DESIGN.md)를 따른다.
 - G1 진단 산출물은 평가 입력과 별도 데이터 타입·스키마·저장 루트를 사용한다. 평가·정산 소비자는 진단 및 미지 스키마를 거부한다. 시험용 로드 증거로 정산의 커리어·분기·체크포인트를 대신하지 않는다.
+- 선수 참조 확보, 신원 대조, 시즌·커리어 읽기는 교체 가능한 별도 경계다. FM 제공 목록과 숫자 UID로 생성한 참조는 같은 리더로 대조할 수 있으며, 참조 공급자의 수명과 월드 연속성을 확인한다. 숫자 UID 단독 해석, 프로필 미열람 FM 제공 참조 수집, 모집단 전체 확보는 서로 다른 검증 결과다.
 - Collector: 첫 이적시장 종료, 리그 마지막 정규 경기 이후 리셋 전의 스냅샷. 시즌 누계 1순위, CareerStats 복구 2순위. 파일 I/O 및 batch 요청 제한, per-frame scan 금지. 필요한 최소 일정 확인; 자동 주간 all players 스캔은 하지 않는다.
 - Store: 로컬 versioned files/DB, atomic replace, save lineage, immutable snapshots, 정산 ledger. 저장 방식은 부하 측정 후 선택.
 - Evaluator: 순수 오프라인 계산, 용량/커버리지/성인 비교군 → P/F/grade. CA/PA 읽기와 평가·쓰기 분리. 데이터 접근을 mock 가능.

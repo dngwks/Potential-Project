@@ -70,26 +70,26 @@ namespace PotentialProject.G1
         private readonly Stopwatch timer = Stopwatch.StartNew();
         private readonly Func<bool> continuous;
         private readonly Func<double> elapsed;
-        private const int MaxRows = 128;
         private const int MaxWaitFrames = 6;
 
         public PlayerResult Result { get; }
         public bool Finished { get; private set; }
-        public bool StopBatch { get; private set; }
-        public int Calls { get; private set; }
+        public bool StopBatch { get; internal set; }
+        public int Calls { get; internal set; }
         public double MaxStepMs { get; private set; }
         public double MaxFieldReadMs { get; private set; }
-        public int WaitFrames { get; private set; }
+        public int WaitFrames { get; internal set; }
 
         public PlayerProbe(IPlayerBindings bindings, ReadMode mode, int uid, string target,
-            Func<bool> continuous, Func<double> elapsed = null)
+            Func<bool> continuous, Func<double> elapsed = null, ExpectedPlayerIdentity expected = null,
+            bool identityOnly = false, StatsSelection selection = null)
         {
             this.bindings = bindings;
             this.mode = mode;
             this.continuous = continuous;
             this.elapsed = elapsed ?? (() => timer.Elapsed.TotalMilliseconds);
             Result = new PlayerResult { Target = target, RequestedUid = uid, Status = "partial" };
-            steps = Collect(uid).GetEnumerator();
+            steps = Collect(uid, expected, identityOnly, selection).GetEnumerator();
         }
 
         public void Tick()
@@ -115,7 +115,7 @@ namespace PotentialProject.G1
             }
         }
 
-        private IEnumerable<int> Read(string path, FieldKind kind, Action<FieldRead> save)
+        internal IEnumerable<int> Read(string path, FieldKind kind, Action<FieldRead> save)
         {
             using (var lease = bindings.Bind(path, kind))
             {
@@ -149,152 +149,39 @@ namespace PotentialProject.G1
             yield return 0;
         }
 
-        private IEnumerable<int> Collect(int uid)
+        internal IPlayerBindings Bindings => bindings;
+        internal ReadMode Mode => mode;
+        internal int WaitLimit => MaxWaitFrames;
+        internal double Elapsed() => elapsed();
+
+        private IEnumerable<int> Collect(int uid, ExpectedPlayerIdentity expected, bool identityOnly, StatsSelection selection)
         {
-            FieldRead id = null;
-            foreach (int step in Read("person.UniqueId", FieldKind.Id, v => id = v)) yield return step;
-            Result.StageStatuses["uid"] = id.Status;
-            if (!(id.Value is long returned) || returned != uid)
+            foreach (int step in PlayerIdentityProbe.Read(this, uid)) yield return step;
+            if (Result.Status != "identity_observed") yield break;
+            if (expected != null)
             {
-                Result.ReturnedUid = id.Value is long wrong ? (int?)wrong : null;
-                Result.Status = id.Value == null ? "uid_unresolved" : "uid_mismatch";
-                StopBatch = id.Value != null;
+                Result.Status = ReferenceExperimentGate.VerifyIdentity(expected, Result);
+                if (Result.Status != "identity_verified")
+                {
+                    StopBatch = Result.Status == "identity_mismatch";
+                    yield break;
+                }
+            }
+
+            if (identityOnly) yield break;
+            var stats = new SeasonCareerStatsReader(this);
+            if (selection != null)
+            {
+                foreach (int step in stats.ReadSelectedCompetition(selection)) yield return step;
                 yield break;
             }
-            Result.ReturnedUid = (int)returned;
-            Result.StageStatuses["uid"] = "uid_resolved";
-            foreach (int step in Read("person.Team.UniqueId", FieldKind.Id, v =>
-            {
-                Result.TeamId = v.Value is long value ? (double?)value : null;
-                Result.StageStatuses["team"] = v.Status;
-            })) yield return step;
-            foreach (int step in Read("person.Team.Club.UniqueId", FieldKind.Id, v =>
-            {
-                Result.ClubId = v.Value is long value ? (double?)value : null;
-                Result.StageStatuses["club"] = v.Status;
-            })) yield return step;
-            foreach (int step in Read("person.DateOfBirth", FieldKind.Date, v =>
-            {
-                Result.DateOfBirth = v.Value as string;
-                Result.StageStatuses["date_of_birth"] = v.Status;
-            })) yield return step;
 
-            foreach (int step in ReadList("SeasonStatsList", "competition_candidate", "", false)) yield return step;
+            foreach (int step in stats.ReadList("SeasonStatsList", "competition_candidate", "", false)) yield return step;
             if (!StopBatch)
-                foreach (int step in ReadList("CareerStatsPerSeason", "career_season_team", "SeasonStats.", true)) yield return step;
+                foreach (int step in stats.ReadList("CareerStatsPerSeason", "career_season_team", "SeasonStats.", true)) yield return step;
             if (!StopBatch)
-                foreach (int step in ReadList("CareerStatsPerSeasonLeagueOnly", "career_league_category", "SeasonStatLeagueOnly.", true)) yield return step;
+                foreach (int step in stats.ReadList("CareerStatsPerSeasonLeagueOnly", "career_league_category", "SeasonStatLeagueOnly.", true)) yield return step;
             Result.Status = StopBatch ? "collection_changed" : "diagnostic_complete";
-        }
-
-        private IEnumerable<int> ReadList(string name, string scope, string prefix, bool history)
-        {
-            using (var list = bindings.BindList("person." + name))
-            {
-                int count;
-                var started = elapsed();
-                for (int frame = 0; ; frame++)
-                {
-                    Calls++;
-                    count = list.Count();
-                    if (count != -1 || mode == ReadMode.Immediate || frame >= MaxWaitFrames || elapsed() - started >= 250) break;
-                    WaitFrames++;
-                    yield return 0;
-                }
-                string status = count == -2 ? "invalid_type" : count == -1 ?
-                    (mode == ReadMode.Immediate ? "not_ready_immediate" : "timeout") :
-                    count == 0 ? "row_missing" : count > MaxRows ? "row_limit" : "list_ready";
-                Result.StageStatuses[name] = status;
-                if (status != "list_ready") yield break;
-                int firstRow = Result.Rows.Count;
-                for (int index = 0; index < count; index++)
-                {
-                    Calls++;
-                    if (!list.ContainsSameList())
-                    {
-                        InvalidateList(name, firstRow);
-                        yield break;
-                    }
-                    var row = new StatsRow { Source = "person." + name, Index = index, Scope = scope, Status = "partial" };
-                    Result.Rows.Add(row);
-                    if (!list.Select(index))
-                    {
-                        row.Status = "row_missing";
-                        yield return 0;
-                        continue;
-                    }
-                    using (var fields = ReadRow(row, prefix, history).GetEnumerator())
-                    {
-                        while (true)
-                        {
-                            Calls++;
-                            if (!list.ContainsSameList() || !list.SameRow(index))
-                            {
-                                InvalidateList(name, firstRow);
-                                yield break;
-                            }
-                            if (!fields.MoveNext()) break;
-                            yield return fields.Current;
-                        }
-                    }
-                    row.Status = "observed_row";
-                }
-                for (int index = 0; index < count; index++)
-                {
-                    Calls++;
-                    if (!list.ContainsSameList() || !list.SameRow(index))
-                    {
-                        InvalidateList(name, firstRow);
-                        yield break;
-                    }
-                    yield return 0;
-                }
-            }
-        }
-
-        private void InvalidateList(string name, int start)
-        {
-            Result.Rows.RemoveRange(start, Result.Rows.Count - start);
-            Result.StageStatuses[name] = "collection_changed";
-            StopBatch = true;
-        }
-
-        private IEnumerable<int> ReadRow(StatsRow row, string prefix, bool history)
-        {
-            foreach (int step in Add(row, history ? "club_id" : "competition_unique_id",
-                history ? "Team.Club.UniqueId" : "Competition.UniqueId", FieldKind.Id, "scope", true)) yield return step;
-            foreach (int step in Add(row, "season_year", "SeasonYear", FieldKind.Count, "scope", true)) yield return step;
-            if (!history)
-                foreach (int step in Add(row, "stage_id", "Stage.UniqueId", FieldKind.Id, "scope", true)) yield return step;
-            foreach (int step in Add(row, "appearances", "Appearances", FieldKind.Count, "basic", false)) yield return step;
-            foreach (int step in Add(row, "goals", "Goals", FieldKind.Count, "basic", false)) yield return step;
-            foreach (int step in Add(row, "assists", prefix + "Assists", FieldKind.Count, "basic", false)) yield return step;
-            foreach (int step in Add(row, "rating", prefix + "AverageRating", FieldKind.Real, "basic", true)) yield return step;
-            if (!history)
-            {
-                foreach (int step in Add(row, "clean_sheets", "CleanSheets", FieldKind.Count, "basic", false)) yield return step;
-                foreach (int step in Add(row, "goals_conceded_candidate", "GoalsConceded", FieldKind.Count, "basic", true)) yield return step;
-            }
-            foreach (int step in Add(row, "minutes_candidate", prefix + "MinutesPlayed", FieldKind.Count, "minutes", true)) yield return step;
-            foreach (int step in Add(row, "xa_candidate", prefix + "ExpectedAssists", FieldKind.Real, "advanced", true)) yield return step;
-            foreach (int step in Add(row, "xg_candidate", prefix + "ExpectedGoals", FieldKind.Real, "advanced", true)) yield return step;
-            foreach (int step in Add(row, "xgp_candidate", prefix + "ExpectedGoalsPrevented", FieldKind.SignedReal, "advanced", true)) yield return step;
-        }
-
-        private IEnumerable<int> Add(StatsRow row, string name, string path, FieldKind kind, string stage, bool candidate)
-        {
-            return Read("stats." + path, kind, value =>
-            {
-                var sample = new Sample
-                {
-                    Source = path,
-                    Unit = stage == "minutes" ? "minutes_candidate" : kind.ToString(),
-                    Stage = stage,
-                    Status = candidate && value.Value != null ? "unverified_mapping" : value.Status,
-                    Value = value.Value is long count ? (double?)count : value.Value as double?
-                };
-                row.Fields.Add(name, sample);
-            });
         }
 
         private void Finish(string status, bool stop)

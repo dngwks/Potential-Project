@@ -14,12 +14,18 @@ namespace PotentialProject.G1
         private readonly Bindings bindings;
         private Bindings.Key root;
         private readonly Il2CppSystem.Object owner = new Il2CppSystem.Object();
+        private readonly BindingTrace trace;
+        private bool rootLive;
 
-        public ProbeBindings(Bindings bindings)
+        public ProbeBindings(Bindings bindings, BindingTrace trace = null)
         {
             this.bindings = bindings;
+            this.trace = trace;
             var path = Span("potentialProjectG1_" + Guid.NewGuid().ToString("N"));
             root = bindings.Create(ref path, Bindings.NodeFlags.Default);
+            rootLive = root.IsValid();
+            trace?.Add("probe_root", "create", rootLive ? "valid_key" : "invalid_key");
+            if (!rootLive) throw new InvalidOperationException("invalid_binding_root");
         }
 
         private static Il2CppSystem.ReadOnlySpan<char> Span(string path) =>
@@ -28,14 +34,34 @@ namespace PotentialProject.G1
         // Only probe-owned nodes may be set.
         public void SetLocal(string name, TypedValue value)
         {
+            var key = SetLocalKey(name, value);
+            if (!key.IsValid()) throw new InvalidOperationException("set_key_invalid");
+        }
+
+        private Bindings.Key SetLocalKey(string name, TypedValue value)
+        {
             var path = Span(name);
-            bindings.Set(ref root, ref path, value, Bindings.NodeFlags.Default, Bindings.SetFlags.Default);
+            return bindings.Set(ref root, ref path, value, Bindings.NodeFlags.Default, Bindings.SetFlags.Default);
+        }
+
+        public string SetChecked(string name, TypedValue value, Func<TypedValue, bool> matches)
+        {
+            Bindings.Key key;
+            try { key = SetLocalKey(name, value); }
+            catch (Exception ex) { trace?.Add(name, "set_failed", ex.GetType().Name); throw; }
+            bool valid = key.IsValid();
+            trace?.Add(name, "set", valid ? "valid_key" : "invalid_key");
+            if (!valid) return BindingControl.SetOutcome(false, false);
+            var returned = bindings.Get(ref key);
+            trace?.Add(name, "set_readback", BindingControl.Classify(true, returned != null,
+                returned != null && returned.IsNull), returned?.DataType?.FullName);
+            return BindingControl.SetOutcome(true, matches(returned));
         }
 
         public ValueLease Bind(string name, bool global = false)
         {
             var path = Span(name);
-            var lease = new ValueLease(bindings);
+            var lease = new ValueLease(bindings, trace, name);
             try
             {
                 var key = global ? bindings.Bind(ref path, owner, lease.Callback)
@@ -43,41 +69,66 @@ namespace PotentialProject.G1
                 lease.Attach(key);
                 return lease;
             }
-            catch { lease.Dispose(); throw; }
+            catch (Exception ex)
+            {
+                trace?.Add(name, "bind_failed", ex.GetType().Name);
+                lease.Dispose();
+                throw;
+            }
         }
 
-        public void Dispose() => bindings.Remove(ref root);
+        public void Dispose()
+        {
+            if (!rootLive) return;
+            rootLive = false;
+            try { bindings.Remove(ref root); trace?.Add("probe_root", "remove", "completed"); }
+            catch (Exception ex) { trace?.Add("probe_root", "cleanup_failed", ex.GetType().Name); throw; }
+        }
 
         internal sealed class ValueLease : IDisposable
         {
             private readonly Bindings bindings;
             private Bindings.Key key;
             private bool live;
-            private readonly BindingNotification notification = new BindingNotification();
+            private readonly BindingCallbackTrace notification;
+            private readonly BindingTrace trace;
+            private readonly string path;
+            public string LastState { get; private set; }
             public Bindings.ValueChangedCallback Callback { get; }
 
-            public ValueLease(Bindings bindings)
+            public ValueLease(Bindings bindings, BindingTrace trace, string path)
             {
                 this.bindings = bindings;
+                this.trace = trace;
+                this.path = path;
+                notification = new BindingCallbackTrace(trace, path);
                 Callback = DelegateSupport.ConvertDelegate<Bindings.ValueChangedCallback>(
-                    new Action<Bindings.Key, TypedValue>((ignored, value) => notification.Signal()));
+                    new Action<Bindings.Key, TypedValue>((ignored, value) => notification.Signal(value != null)));
             }
 
-            public void Attach(Bindings.Key value) { key = value; live = true; }
+            public void Attach(Bindings.Key value)
+            {
+                key = value;
+                live = key.IsValid();
+                LastState = live ? "valid_key" : "invalid_key";
+                trace?.Add(path, "bind", LastState);
+                if (live) notification.Publish(); else notification.Close();
+            }
             public TypedValue Get()
             {
-                if (!live) throw new ObjectDisposedException(nameof(ValueLease));
-                // Notification is only a hint. Get is still required on every sampled frame.
-                notification.Take();
-                var value = bindings.Get(ref key);
-                return value == null || value.IsNull ? null : value;
+                bool valid = live && key.IsValid();
+                var value = valid ? bindings.Get(ref key) : null;
+                LastState = BindingControl.Classify(valid, value != null, value != null && value.IsNull);
+                trace?.Add(path, "get", LastState, value?.DataType?.FullName);
+                return LastState == "value_present" ? value : null;
             }
             public void Dispose()
             {
                 notification.Close();
                 if (!live) return;
                 live = false;
-                bindings.Unbind(ref key, Callback);
+                try { bindings.Unbind(ref key, Callback); trace?.Add(path, "unbind", "completed"); }
+                catch (Exception ex) { trace?.Add(path, "cleanup_failed", ex.GetType().Name); throw; }
             }
         }
 
@@ -95,10 +146,26 @@ namespace PotentialProject.G1
     {
         private readonly ProbeBindings probe;
 
-        public FmSource(Bindings bindings, int uid)
+        public FmSource(Bindings bindings, PlayerReferenceLease reference, BindingTrace trace)
         {
-            probe = new ProbeBindings(bindings);
-            try { probe.SetLocal("person", TypedValue.Create<Il2CppSystem.Object>(new PersonReference(uid))); }
+            probe = new ProbeBindings(bindings, trace);
+            try
+            {
+                var input = reference.Value;
+                var payload = input.Get();
+                string status = probe.SetChecked("person", input, value =>
+                {
+                    if (value == null || value.IsNull) return false;
+                    if (Il2CppSystem.Object.ReferenceEquals(value, input)) return true;
+                    var readback = value.Get();
+                    return payload != null && readback != null &&
+                        Il2CppSystem.Object.ReferenceEquals(payload, readback);
+                });
+                trace.Add("person", "input_check", status, input.DataType?.FullName);
+                trace.Add("person", "input_payload_type", payload == null ? "managed_null" : "value_present",
+                    payload?.GetIl2CppType()?.FullName);
+                if (status != "readback_match") throw new BindingPublicationException(status);
+            }
             catch { probe.Dispose(); throw; }
         }
 
@@ -115,30 +182,37 @@ namespace PotentialProject.G1
             public FieldRead Read()
             {
                 var value = lease.Get();
-                if (value == null) return FieldRead.FromValue(kind, null);
+                if (value == null) return lease.LastState == "invalid_key"
+                    ? new FieldRead("invalid_key") : FieldRead.FromValue(kind, null);
                 if (kind == FieldKind.Date)
                 {
                     var date = ProbeBindings.Date(value);
                     return date == null ? new FieldRead("invalid_value") : FieldRead.FromValue(kind, date);
                 }
-                var numeric = value.TryCast<NumericTypedValue>();
-                if (numeric == null) return new FieldRead("invalid_type");
-                string type = value.DataType?.FullName;
-                if (type == "System.Byte" || type == "System.SByte" || type == "System.Int16" ||
-                    type == "System.UInt16" || type == "System.Int32" || type == "System.UInt32" ||
-                    type == "System.Int64" || type == "System.UInt64")
-                {
-                    if (kind == FieldKind.Real || kind == FieldKind.SignedReal)
-                        return numeric.TryGet<double>(out var real) ? FieldRead.FromValue(kind, real) : new FieldRead("invalid_type");
-                    return numeric.TryGet<long>(out var whole) ? FieldRead.FromValue(kind, whole) : new FieldRead("invalid_type");
-                }
-                if ((kind == FieldKind.Real || kind == FieldKind.SignedReal) &&
-                    (type == "System.Double" || type == "System.Single") && numeric.TryGet<double>(out var number))
-                    return FieldRead.FromValue(kind, number);
-                return new FieldRead("invalid_type");
+                return ReadNumber(value, kind);
             }
 
             public void Dispose() => lease.Dispose();
+        }
+
+        internal static FieldRead ReadNumber(TypedValue value, FieldKind kind)
+        {
+            if (value == null || value.IsNull) return FieldRead.FromValue(kind, null);
+            var numeric = value.TryCast<NumericTypedValue>();
+            if (numeric == null) return new FieldRead("invalid_type");
+            string type = value.DataType?.FullName;
+            if (type == "System.Byte" || type == "System.SByte" || type == "System.Int16" ||
+                type == "System.UInt16" || type == "System.Int32" || type == "System.UInt32" ||
+                type == "System.Int64" || type == "System.UInt64")
+            {
+                if (kind == FieldKind.Real || kind == FieldKind.SignedReal)
+                    return numeric.TryGet<double>(out var real) ? FieldRead.FromValue(kind, real) : new FieldRead("invalid_type");
+                return numeric.TryGet<long>(out var whole) ? FieldRead.FromValue(kind, whole) : new FieldRead("invalid_type");
+            }
+            if ((kind == FieldKind.Real || kind == FieldKind.SignedReal) &&
+                (type == "System.Double" || type == "System.Single") && numeric.TryGet<double>(out var number))
+                return FieldRead.FromValue(kind, number);
+            return new FieldRead("invalid_type");
         }
 
         private sealed class ListLease : IListLease
@@ -160,7 +234,7 @@ namespace PotentialProject.G1
             public int Count()
             {
                 var value = lease.Get();
-                if (value == null) return -1;
+                if (value == null) return lease.LastState == "invalid_key" ? -2 : -1;
                 snapshot = value.Get();
                 list = snapshot?.TryCast<Il2CppSystem.Collections.IList>();
                 collection = snapshot?.TryCast<Il2CppSystem.Collections.ICollection>();
@@ -179,7 +253,7 @@ namespace PotentialProject.G1
             public bool Select(int index)
             {
                 var item = list[index];
-                rows.Add(index, item);
+                if (!rows.ContainsKey(index)) rows.Add(index, item);
                 if (item == null) return false;
                 probe.SetLocal("stats", item.TryCast<TypedValue>() ?? TypedValue.Create<Il2CppSystem.Object>(item));
                 return true;

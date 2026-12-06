@@ -9,6 +9,10 @@ namespace PotentialProject.G1
     internal sealed class ProbeObservation
     {
         public string Mode { get; set; }
+        public string Experiment { get; set; }
+        public string ReferenceSource { get; set; }
+        public string ReferenceContext { get; set; }
+        public string ContextEvidence => "operator_declared_candidate";
         public int Calls { get; set; }
         public int WaitFrames { get; set; }
         public double MaxStepMs { get; set; }
@@ -18,7 +22,7 @@ namespace PotentialProject.G1
 
     internal sealed class DiagnosticReport
     {
-        public string Schema => "potentialproject.g1.diagnostic/2";
+        public string Schema => "potentialproject.g1.diagnostic/3";
         public string Usage => "diagnostic_only";
         public string SourceStatus => "source_unverified";
         public string ContinuityCoverage => "observed_world_transitions_only";
@@ -34,15 +38,19 @@ namespace PotentialProject.G1
         public int DroppedObservations { get; set; }
         public List<string> LoadCandidates { get; } = new List<string>();
         public List<ProbeObservation> Probes { get; } = new List<ProbeObservation>();
+        public Dictionary<string, string> Experiments { get; } = new Dictionary<string, string>();
+        public BindingEvent[] BindingEvents { get; set; }
+        public int DroppedBindingEvents { get; set; }
+        public bool BindingCleanupFailed { get; set; }
         public List<double> FrameMs { get; } = new List<double>();
         public double BatchMs { get; set; }
         public double ObserverMaxMs { get; set; }
         public long PeakWorkingSetBytes { get; set; }
         public double? P50Ms => Collector.Percentile(Probes.Select(p => p.Result.ElapsedMs), .50);
         public double? P95Ms => Collector.Percentile(Probes.Select(p => p.Result.ElapsedMs), .95);
-        public IEnumerable<object> ModeTimings => Probes.GroupBy(p => p.Mode).Select(group => new
+        public IEnumerable<object> ModeTimings => Probes.GroupBy(p => new { p.Mode, p.Experiment }).Select(group => new
         {
-            Mode = group.Key, Count = group.Count(),
+            group.Key.Mode, group.Key.Experiment, Count = group.Count(),
             P50Ms = Collector.Percentile(group.Select(p => p.Result.ElapsedMs), .50),
             P95Ms = Collector.Percentile(group.Select(p => p.Result.ElapsedMs), .95)
         });
