@@ -93,5 +93,9 @@ $gameReferences = @(
         Join-Path $core "$name.dll"
     }
 )
-Build-Assembly 'PotentialProject.G1' ($diagnosticSources + @('BuildGuard.cs', 'FmSource.cs', 'ManagedWorldObserver.cs', 'Plugin.cs')) ($platform + $gameReferences)
-Write-Host "Compiled $output/PotentialProject.G1.dll"
+Build-Assembly 'PotentialProject.G1' ($diagnosticSources + @('BuildGuard.cs', 'FmSource.cs', 'ManagedWorldObserver.cs', 'Plugin.cs', 'ProbeController.cs')) ($platform + $gameReferences)
+$pluginPath = Join-Path $output 'PotentialProject.G1.dll'
+if ($Test) {
+    & (Join-Path $PSScriptRoot 'Test-InteropBoundary.ps1') -PluginPath $pluginPath -CorePath $core
+}
+Write-Host "Compiled $pluginPath"
