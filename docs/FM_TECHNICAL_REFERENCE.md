@@ -67,3 +67,9 @@ P1 이전 대조는 자체 루트의 동일 참조 readback 및 신원 재검증
 설치 Player Stats 0.5.19의 InitialisePatch는 FMMatchUIComponent.MatchInitialised(ref MatchSetup) Postfix에서 Plugin.Attach를 호출한다. Attach는 MatchSetup.MatchPlaybackController를 검사하고 MatchStatsSession을 만든다. CompetitionStatsProbe 생성자 IL 0037에서 해당 UI의 m_bindingSubsystem을 확보하며, 자체 루트에 플레이백의 MatchReference를 게시한다. Plugin.Tick → 세션 TickCore → Prepare/PrepareOverlays → EventStrip.Prepare → CompetitionStatsProbe.Step/Advance에서 m_players를 읽는다(Advance IL 0042/0052). 게시할 MatchPlayerReference는 FM이 제공한 사전 값이며, 정적 UID 속성 및 사전 키는 선수 UID의 근거가 아니다.
 
 기존 노샘프턴의 Player Stats 0.5.16 기록에서 킥오프 전 명단 40개, 다음 일정 2026-12-12 바닛 원정 및 마트슐르의 UID 2000289838을 확인했다. 그 기록은 해당 바닛전의 직접 실측과 구별한다. 바닛전 라인업의 객체 준비 시점, MatchIdentity Postfix의 런타임 공존 및 해제, 정확한 구단·날짜 키 가용성, 실제 선수 DateOfBirth는 검증이 남아 있다.
+
+## 9502d88 경기 UI 공급자 실측 및 병행 파일 판독 보고
+
+프로젝트 실측에서 Player Stats와 같은 초기화 시점에 FMMatchUIComponent와 플레이백을 확보했다. 같은 UI의 m_bindingSubsystem과 m_players 값을 사용해 MatchReference와 MatchPlayerReference를 게시하고 readback을 확인했다. match.FixtureDate와 홈·원정 구단 ID가 승인 경기와 일치했고, GetPersistentIdentity의 전후 값도 일치했다. 일반 월드 날짜 경로는 유효한 키에서 관리 null이었다. 경기 제공 참조의 Person.UniqueId에서 DynamicNumber SignedWhole을, Person.DateOfBirth에서 바인딩 콜백 후 GameDate를 실제로 읽었다. 날짜의 첫 null은 최종 결측과 구분하고 같은 문맥의 준비 대기가 유효했던 사례로 기록한다. 실측 범위는 킥오프 전 경기 UI의 해당 선수 한 명이다. [수치·정리·환경 복원](G1_RESULT.md)
+
+별도 병행 실험에 대한 사용자 보고에 따르면 fmsave 0.18.0은 FM과 Steam 실행 없이 실제 선수 UID, 생년월일, CA, PA, 프로의식, 출전 시간, 시즌 기본 통계와 xG·xA 등을 판독했다. 해당 실험의 원시 자료는 이번 프로젝트 세션에서 재검증하지 않았다. 일부 필드의 정확성과 단위 및 전체 리그 모집단의 완전성은 추가 검증 중이다. 외부 읽기와 인게임 PA 반영을 분리하는 혼합 아키텍처는 후속 검토 후보로 기록하며, 이번 보고에서 공급자 채택, PA 쓰기 또는 다음 단계 진행을 판정하지 않는다.

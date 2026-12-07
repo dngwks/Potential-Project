@@ -194,3 +194,15 @@ FM·Steam 종료 후 승인 해시와 경로가 일치한 임시 DLL만 제거�
 ## 47addd2 · 라커룸 양성 대조의 날짜 가드 중단
 
 승인된 재실행에서 킥오프 전 라커룸의 초기화 콜백 1건과 ready_candidate를 확인했다. 전역 game.CurrentGameDate가 null이어서 경기 프로브 생성 전에 중단됐다. 최종 match_context_invalidated는 날짜 조건의 재적용 결과이며 실제 경기 세대는 1 → 1이었다. 경기 참조 게시, 양팀 및 신원 조회는 미실행이다. 자체 훅을 해제하고 임시 DLL을 제거했다. 원본·복제본과 12월 11일 체크포인트의 기준 해시가 일치했다. 같은 세션의 Player Stats 및 PreMatchBroadcast 로그에는 킥오프 전 명단, 경기 날짜와 양팀을 확인할 수 있는 별도 관측이 남았다. 이번 결과는 기존 조기 입력 실패와 분리했다.
+
+## 9502d88 · 킥오프 전 경기 UI 양성 대조 성공
+
+FM27 27.1.1 / Steam 26797085에서 승인된 12월 11일 체크포인트를 사용했다. 바닛전 킥오프 전 라커룸에서 MatchInitialised 콜백 1건, 같은 UI의 m_bindingSubsystem과 선수 사전 36개를 확인했다. MatchReference 게시·readback 일치 후 경기 날짜 2026-12-12 및 홈 바닛 605 / 원정 노샘프턴 689를 확인했다. 경기 식별자는 전후 일치했다. 일반 game.CurrentGameDate는 유효 키에서 관리 null을 반환했고 보조 관측에 그쳤다.
+
+FM 제공 MatchPlayerReference 19개를 게시·readback했다. 실제 .Person.UniqueId로 대상 외 18개를 구분한 후 케렘 마트슐르의 UID 2000289838을 읽었다. 선언 및 payload는 SI.Core.DynamicNumber, 래퍼는 SI.Core.NumericTypedValue였고 TypedValue<DynamicNumber>.Value의 SignedWhole을 사용했다. .Person.DateOfBirth는 최초 관리 null, 콜백 후 재조회에서 FM.GamePlugin.GameDate를 반환했다. GameDate 변환 결과 2007-04-04로 독립 기준과 일치했다. 결과는 match_identity_verified, match_ui_assisted, diagnostic_only/source_unverified다.
+
+배치 756.5412 ms, 최대 관측 프레임 간격 91.8393 ms, 최대 월드 관찰 15.5640 ms였다. 경기 세대 1 → 1, 최종 연속성 continued였다. 바인딩 24개 해제, 자체 루트 21개 제거, G1 소유 Postfix 해제가 완료됐고 정리 실패와 추적 누락은 없었다. P0/P1/P2는 차단됐다.
+
+종료 후 승인 해시와 경로를 대조한 임시 DLL만 제거했다. 노샘프턴 원본·12월 6일 복제본·12월 11일 체크포인트와 엑서터 복제본, 가드 파일 10개의 해시가 기준과 일치했다. 일반 세이브 폴더 목록에도 차이가 없었다. 모드·설정·패처 251개 중 244개가 일치했으며 FM27 Yame와 PreMatchBroadcast의 로그·진단 갱신 7건은 그대로 보존했다. 스킨·그래픽 디렉터리 목록과 Dynamic PA 확인값도 기준과 같았다. 원시 JSON, 종료 로그와 증거 SHA-256 목록은 이전 실행과 분리해 로컬에 보존했다. 원시 JSON SHA-256은 8963E3E0EFF7D2B129EC2FBE29D00B10E85B313776B8A82E9C66AE4B8B8BC8AB이다.
+
+G1-A E2, G1-C 미통과, G2 보류를 유지한다. 시즌 통계와 화면 독립 수집은 이 실행에서 검증하지 않았다.
