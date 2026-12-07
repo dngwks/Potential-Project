@@ -129,3 +129,9 @@ MatchIdentity 전용 빌드는 2026-12-12 바닛 홈(605)·노샘프턴 원정(6
 기존 GameWorld 가드는 유지한다. 경기 진단은 동일 UI·컨트롤러·바인딩·경기 참조·선수 사전과 선택 행의 연속성, 안정된 장면·로딩 종료, 승인된 경기 날짜·양쪽 구단, 킥오프 전 또는 0분 일시정지를 별도로 요구한다. PlayBack 상태·타임슬라이스 변화에서도 중단한다. 최대 128행, 필드당 대기 6프레임/250ms, 전체 15초 협력적 예산을 적용한다. P0·기존 P1·P2는 이 진입점에 연결하지 않는다.
 
 실제 UID는 사전 키나 정적 참조 UID 속성이 아니라 FM 제공 MatchPlayerReference를 게시한 뒤 .Person.UniqueId에서 읽는다. 대상과 일치한 참조에서만 .Person.DateOfBirth를 대조한다. 일반 후보 UID는 집계만 기록한다. 결과는 match_ui_assisted와 diagnostic_only/source_unverified이며 G1-A E2, G1-C 미통과 및 G2 보류를 유지한다. [별도 승인 후 실행 절차](../poc/README.md)
+
+### 경기 식별 가드 개정
+
+이전 실행에서는 라커룸의 MatchInitialised 및 ready_candidate 이후 전역 game.CurrentGameDate가 null로 관측되어 경기 프로브 전에 종료됐다. 이제 경기 UI의 MatchReference readback, 상대 match.FixtureDate 및 홈/원정 구단 ID로 순서대로 2026-12-12 / 605 / 689를 확인한다. 일반 월드 날짜는 최종 필수 판독 뒤 선택적으로 기록한다. GetPersistentIdentity는 앞뒤 두 값이 모두 확보된 경우에만 비교한다. 미확보 시 UI·플레이백·경기 참조·바인딩·사전·대상 행과 세대 연속성으로 판단한다. 최초 중단 원인, 최종 연속성과 정리 상태는 별도 필드로 기록한다.
+
+후속 실행은 승인된 G1-Northampton-Barnet-pre-match-2026-12-11.fm을 사용한다. SHA-256은 B6D3CD074AAA2FA6EF66584A74DC606D1A33E59BC939E7DDD1B7AFDC7DAF14DD다. [실행 절차](../poc/README.md)

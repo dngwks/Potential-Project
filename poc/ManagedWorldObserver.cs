@@ -84,10 +84,10 @@ namespace PotentialProject.G1
             }
         }
 
-        public string ReadDate(string name)
+        public string ReadDate(string name, BindingTrace trace = null)
         {
             if (Bindings == null) return null;
-            using (var probe = new ProbeBindings(Bindings))
+            using (var probe = new ProbeBindings(Bindings, trace))
             using (var lease = probe.Bind(name, true))
                 return name == "game.DateCreated"
                     ? Collector.CheckpointDate(lease.Get()?.AsString()) : ProbeBindings.Date(lease.Get());

@@ -62,9 +62,9 @@ namespace PotentialProject.G1
                 if (!Continuous()) { Finish("match_context_invalidated"); return; }
                 if (OverBudget()) { Finish("match_identity_budget_exceeded"); return; }
                 bool waiting = pending.MoveNext();
+                if (!waiting) { Finish(probe.Outcome); return; }
                 if (!Continuous()) { Finish("match_context_invalidated"); return; }
                 if (OverBudget()) { Finish("match_identity_budget_exceeded"); return; }
-                if (!waiting) Finish(probe.Outcome);
             }
             catch (Exception ex)
             {
@@ -101,14 +101,8 @@ namespace PotentialProject.G1
             worldGeneration = observer.World.Generation;
             matchGeneration = matchWorld.Generation;
             report.BatchGeneration = matchGeneration;
-            report.ObservedGameDate = observer.ReadDate("game.CurrentGameDate");
-            if (report.ObservedGameDate != MatchIdentity.Date || !Continuous())
-            {
-                Finish("match_date_or_context_unverified");
-                return;
-            }
             probe = new MatchIdentityProbe(capture, trace, Continuous, report.MatchIdentity);
-            pending = probe.Run(report.ObservedGameDate).GetEnumerator();
+            pending = probe.Run().GetEnumerator();
         }
 
         private void Observe()
@@ -141,19 +135,34 @@ namespace PotentialProject.G1
         {
             try
             {
+                var identity = report.MatchIdentity;
+                identity.FirstStopReason = outcome == "match_identity_verified" ? null : outcome;
+                identity.FinalContinuity = "not_checked";
                 if (report.BatchGeneration.HasValue)
                 {
                     try
                     {
-                        if (!Continuous() || (probe != null && !probe.Current()) ||
-                            observer.ReadDate("game.CurrentGameDate") != run.GameDate || !Continuous())
-                            outcome = "match_context_invalidated";
+                        identity.FinalContinuity = Continuous() &&
+                            (probe == null || probe.Current() && probe.PersistentIdentityCurrent()) && Continuous()
+                            ? "continued" : "changed";
                     }
-                    catch (Exception) { outcome = "match_context_unverified_at_publication"; }
+                    catch (Exception) { identity.FinalContinuity = "unverified"; }
                 }
                 report.FinalGeneration = matchWorld.Generation;
-                bool contextKnown = report.BatchGeneration.HasValue &&
-                    !outcome.StartsWith("match_context_", StringComparison.Ordinal);
+                bool contextKnown = identity.FinalContinuity == "continued";
+                bool overBudget = OverBudget();
+
+                // Sample the old date path for diagnosis only, after the required reads and checks.
+                if (contextKnown)
+                {
+                    try
+                    {
+                        report.ObservedGameDate = observer.ReadDate("game.CurrentGameDate", trace);
+                        identity.WorldDateStatus = report.ObservedGameDate == null ? "unavailable" : "observed";
+                    }
+                    catch (Exception ex) { identity.WorldDateStatus = "observation_failed:" + ex.GetType().Name; }
+                }
+                else identity.WorldDateStatus = "not_checked";
                 report.EvidenceGrade = !contextKnown ? "E0" : observer.Evidence.HasCandidate ? "E2" : "E1";
                 report.LoadCandidates.AddRange(observer.Observations);
                 report.DroppedObservations = observer.DroppedObservations;
@@ -163,9 +172,10 @@ namespace PotentialProject.G1
                 report.BindingEvents = trace.Snapshot();
                 report.DroppedBindingEvents = trace.Dropped;
                 report.BindingCleanupFailed = trace.CleanupFailed;
-                if (outcome == "match_identity_verified" && OverBudget()) outcome = "match_identity_budget_exceeded";
-                if (trace.Dropped != 0) outcome = "match_trace_incomplete";
-                report.Outcome = trace.CleanupFailed ? "cleanup_failed" : outcome;
+                identity.CleanupStatus = trace.CleanupFailed ? "failed" : "completed";
+                if (outcome == "match_identity_verified" && overBudget) outcome = "match_identity_budget_exceeded";
+                report.Outcome = MatchIdentity.FinalOutcome(outcome, identity.FinalContinuity,
+                    trace.CleanupFailed, trace.Dropped != 0);
                 report.Experiments[MatchIdentity.Track] = report.Outcome;
                 report.BatchMs = batch.Elapsed.TotalMilliseconds;
                 RunSpec.CheckDirectory(run.Directory);

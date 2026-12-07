@@ -18,6 +18,24 @@ internal static class DiagnosticTests
         check(MatchIdentity.FixtureMatches("2026-12-12", 605, 689) &&
             !MatchIdentity.FixtureMatches("2026-12-12", 689, 605) &&
             !MatchIdentity.FixtureMatches("2026-12-12", 605, null), "match date and both fixture sides required");
+        check(MatchIdentity.FixtureStatus(null, 605, 689) == "fixture_date_unavailable" &&
+            MatchIdentity.FixtureStatus("2026-12-11", 605, 689) == "fixture_date_mismatch",
+            "match fixture missing and mismatched dates distinct");
+        check(MatchIdentity.FixtureStatus(MatchIdentity.Date, 605, null) == "fixture_teams_unavailable" &&
+            MatchIdentity.FixtureStatus(MatchIdentity.Date, 689, 605) == "fixture_teams_mismatch" &&
+            MatchIdentity.FixtureStatus(MatchIdentity.Date, 605, 689) == "fixture_verified",
+            "match fixture requires correct ordered clubs");
+        check(MatchIdentity.PersistentIdentityContinues(null, "a") &&
+            MatchIdentity.PersistentIdentityContinues("a", null) &&
+            MatchIdentity.PersistentIdentityContinues("a", "a") &&
+            !MatchIdentity.PersistentIdentityContinues("a", "b"), "optional match identity only rejects observed changes");
+        check(MatchIdentity.FinalOutcome("fixture_date_unavailable", "changed", false, false) == "fixture_date_unavailable" &&
+            MatchIdentity.FinalOutcome("match_identity_verified", "changed", false, false) == "match_context_invalidated" &&
+            MatchIdentity.FinalOutcome("match_identity_verified", "continued", false, false) == "match_identity_verified",
+            "publication preserves first failure and blocks success on actual continuity change");
+        check(MatchIdentity.FinalOutcome("fixture_date_unavailable", "continued", true, false) == "cleanup_failed" &&
+            MatchIdentity.FinalOutcome("match_identity_verified", "continued", false, true) == "match_trace_incomplete",
+            "cleanup and trace failure block verified publication");
         var capture = new MatchCapturePolicy();
         check(!capture.Available, "match observation requires initialization callback");
         capture.Capture(false);

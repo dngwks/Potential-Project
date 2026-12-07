@@ -25,6 +25,7 @@ namespace PotentialProject.G1
         private readonly MatchIdentityResult result;
         private MatchPlayerReference selected;
         private long selectedKey;
+        private string persistentIdentity;
 
         public string Outcome { get; private set; } = "match_identity_incomplete";
 
@@ -78,9 +79,11 @@ namespace PotentialProject.G1
                 MatchUiCapture.Same(selected, current);
         }
 
-        public IEnumerable<int> Run(string date)
+        public IEnumerable<int> Run()
         {
             if (!Current()) { Outcome = "match_context_invalidated"; yield break; }
+            persistentIdentity = TryPersistentIdentity();
+            result.PersistentIdentityStatus = string.IsNullOrWhiteSpace(persistentIdentity) ? "unavailable" : "observed";
             var fixtureInput = TypedValue.Create<MatchReference>(fixture);
             try
             {
@@ -88,15 +91,32 @@ namespace PotentialProject.G1
                 {
                     result.FixturePublication = Publish(root, "match", fixtureInput);
                     if (result.FixturePublication != "readback_match") { Outcome = "fixture_publication_failed"; yield break; }
+                    foreach (int frame in Read(root, "match.FixtureDate", ReadFixtureDate))
+                        yield return frame;
+                    if (Outcome != "match_identity_incomplete")
+                    {
+                        if (Outcome.StartsWith("match.FixtureDate:", StringComparison.Ordinal))
+                        {
+                            result.FixtureDateStatus = Outcome.Substring("match.FixtureDate:".Length);
+                            Outcome = result.FixtureStatus = "fixture_date_unavailable";
+                        }
+                        yield break;
+                    }
+                    if (result.FixtureDate != MatchIdentity.Date)
+                    {
+                        Outcome = result.FixtureStatus = MatchIdentity.FixtureStatus(result.FixtureDate, null, null);
+                        yield break;
+                    }
                     foreach (int frame in Read(root, "match.HomeTeam.Club.UniqueId", value => result.HomeTeam = ReadUid(value, out _)))
                         yield return frame;
                     if (Outcome != "match_identity_incomplete") yield break;
                     foreach (int frame in Read(root, "match.AwayTeam.Club.UniqueId", value => result.AwayTeam = ReadUid(value, out _)))
                         yield return frame;
                     if (Outcome != "match_identity_incomplete") yield break;
-                    if (!MatchIdentity.FixtureMatches(date, result.HomeTeam, result.AwayTeam))
+                    result.FixtureStatus = MatchIdentity.FixtureStatus(result.FixtureDate, result.HomeTeam, result.AwayTeam);
+                    if (result.FixtureStatus != "fixture_verified")
                     {
-                        Outcome = "fixture_unverified";
+                        Outcome = result.FixtureStatus;
                         yield break;
                     }
                 }
@@ -206,6 +226,33 @@ namespace PotentialProject.G1
         {
             raw = FmNumberDecoder.Read(value, true);
             return raw.Status == "decoded" && raw.Number.TryUid(out uint uid) ? (uint?)uid : null;
+        }
+
+        private string TryPersistentIdentity()
+        {
+            try { return fixture?.GetPersistentIdentity(); }
+            catch (Exception) { return null; } // Optional evidence cannot block the probe.
+        }
+
+        public bool PersistentIdentityCurrent()
+        {
+            var current = TryPersistentIdentity();
+            bool same = MatchIdentity.PersistentIdentityContinues(persistentIdentity, current);
+            result.PersistentIdentityStatus = !same ? "changed" :
+                string.IsNullOrWhiteSpace(persistentIdentity) || string.IsNullOrWhiteSpace(current)
+                    ? "unavailable" : "matched";
+            return same;
+        }
+
+        private void ReadFixtureDate(TypedValue value)
+        {
+            try
+            {
+                result.FixtureDateDeclaredType = value.DataType?.FullName;
+                result.FixtureDate = ProbeBindings.Date(value);
+                result.FixtureDateStatus = result.FixtureDate == null ? "invalid_date" : "decoded";
+            }
+            catch (Exception ex) { result.FixtureDateStatus = "conversion_failed:" + ex.GetType().Name; }
         }
 
         private void ReadBirthDate(TypedValue value)

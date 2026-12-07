@@ -22,6 +22,23 @@ namespace PotentialProject.G1
             date == Date && home == HomeTeam && away == AwayTeam;
         public static bool WaitAllowed(int frames, long ms) => frames < MaxFrames && ms < MaxMs;
 
+        public static string FixtureStatus(string date, uint? home, uint? away) =>
+            date == null ? "fixture_date_unavailable" : date != Date ? "fixture_date_mismatch" :
+            home == null || away == null ? "fixture_teams_unavailable" :
+            FixtureMatches(date, home, away) ? "fixture_verified" : "fixture_teams_mismatch";
+
+        public static bool PersistentIdentityContinues(string initial, string current) =>
+            string.IsNullOrWhiteSpace(initial) || string.IsNullOrWhiteSpace(current) || initial == current;
+
+        public static string FinalOutcome(string first, string continuity, bool cleanupFailed, bool traceIncomplete)
+        {
+            if (cleanupFailed) return "cleanup_failed";
+            if (first != "match_identity_verified") return first;
+            if (continuity != "continued") return continuity == "changed"
+                ? "match_context_invalidated" : "match_context_unverified_at_publication";
+            return traceIncomplete ? "match_trace_incomplete" : first;
+        }
+
         public static string Verify(uint? uid, string birthDate) =>
             uid == null ? "uid_unresolved" : uid != Uid ? "uid_mismatch" :
             birthDate == null ? "birth_date_unresolved" :
@@ -39,6 +56,15 @@ namespace PotentialProject.G1
         public uint? HomeTeam { get; set; }
         public uint? AwayTeam { get; set; }
         public string FixturePublication { get; set; }
+        public string FixtureDate { get; set; }
+        public string FixtureDateStatus { get; set; }
+        public string FixtureDateDeclaredType { get; set; }
+        public string FixtureStatus { get; set; }
+        public string PersistentIdentityStatus { get; set; }
+        public string WorldDateStatus { get; set; }
+        public string FirstStopReason { get; set; }
+        public string FinalContinuity { get; set; }
+        public string CleanupStatus { get; set; }
         public int CaptureCount { get; set; }
         public string HookStatus { get; set; }
         public bool HookCleanupCompleted { get; set; }
