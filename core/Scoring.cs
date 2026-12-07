@@ -4,18 +4,24 @@ using System.Linq;
 
 namespace PotentialProject.Core
 {
-    public sealed record RelativeScore(double Percentile, double Z, double Reliability, double Score);
+    public sealed record RelativeScore(double Percentile, double Z, double Reliability, double Score, double Raw, double NormalizedValue, double Exposure);
     public sealed record ReferenceDistribution(double PositionMedian, double PositionIqr, double GlobalMedian, double GlobalIqr);
     public sealed record PreviewOptions(int MinCohort, double CohortMinutesShare, double MinCoverage,
         double MinAreaCoverage, int MinRatedGames, IReadOnlyDictionary<string, double> ReliabilityK,
         IReadOnlyList<string> FullMask, string LiteMetric = null, double? ScoringAge = null,
         double? SeasonCa = null, double? CohortCa = null, double? TeammateIndex = null,
         double? RankIndex = null, double? ReputationIndex = null, ReferenceDistribution Reference = null);
+    public sealed record AreaPreview(string Name, double? Score, int CoveredWeight, int BaseWeight, int CoreWeight);
     public sealed record EvaluationPreview(string Mode, string Reason, int CohortCount, double? BaseCoverage,
         double? CoreCoverage, double? Core, double? P, double? F, Grade? Grade,
         string MinutesEligibility, IReadOnlyDictionary<string, RelativeScore> Metrics,
         IReadOnlyList<string> Notes)
     {
+        public double? RawPositionScore { get; init; }
+        public double? CalibratedPositionScore { get; init; }
+        public double? SpecialtyBonus { get; init; }
+        public IReadOnlyList<AreaPreview> Areas { get; init; }
+        public IReadOnlyDictionary<string, string> MetricIssues { get; init; }
         public string PolicyVersion => "r3-preview/1";
         public bool SettlementAllowed => false;
     }
@@ -39,7 +45,7 @@ namespace PotentialProject.Core
             if (scale == 0) pct = 50;
             double r = exposure / (exposure + k);
             double raw = .6 * pct + .4 * (50 + 50 * Math.Tanh(z / 3));
-            return new RelativeScore(pct, z, r, 50 + r * (raw - 50));
+            return new RelativeScore(pct, z, r, 50 + r * (raw - 50), raw, x, exposure);
         }
 
         private static double Quantile(double[] sorted, double percentile)

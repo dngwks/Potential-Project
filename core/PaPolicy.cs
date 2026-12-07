@@ -13,6 +13,10 @@ namespace PotentialProject.Core
     public sealed record PaPreview(string Status, int Before, int? Candidate, double? BaseExpected,
         double? EffectiveExpected, double? BaseDraw, double? StreakDraw, double? SoftcapDraw)
     {
+        public IReadOnlyList<int> BaseProbabilitiesPercent { get; init; }
+        public IReadOnlyList<double> EffectiveProbabilities { get; init; }
+        public double? StreakProbability { get; init; }
+        public double? SoftcapRetention { get; init; }
         public string PolicyVersion => "r3-pa-preview/1";
         public bool SettlementAllowed => false;
     }
@@ -93,21 +97,34 @@ namespace PotentialProject.Core
             if (!input.EligibleCandidate || input.Grade == Grade.SPlus && !(input.AdultTopTier && input.WorldProof))
                 return new("eligibility_deferred", before, null, null, null, null, null, null);
             if (input.Grade < Grade.B)
-                return new("hold_preview", before, before, 0, 0, null, null, null);
+                return new PaPreview("hold_preview", before, before, 0, 0, null, null, null)
+                { BaseProbabilitiesPercent = Probabilities(input.Grade, before), EffectiveProbabilities = new[] { 1d },
+                    StreakProbability = 0, SoftcapRetention = 1 };
 
             var weights = Probabilities(input.Grade, before);
             double expectation = weights.Select((weight, gain) => weight * gain / 100d).Sum();
             double streakChance = combinedDraftScenario ? StreakChance(input) : 0;
             double keep = combinedDraftScenario ? Softcap(input.AttributedGrowth) : 1;
-            double effective = weights.Select((weight, gain) => weight / 100d *
-                ((1 - streakChance) * Increase(input, gain, false) + streakChance * Increase(input, gain, true))).Sum() * keep;
+            var distribution = new double[8];
+            for (int gain = 0; gain < weights.Count; gain++)
+            {
+                double probability = weights[gain] / 100d;
+                distribution[Increase(input, gain, false)] += probability * (1 - streakChance) * keep;
+                distribution[Increase(input, gain, true)] += probability * streakChance * keep;
+            }
+            distribution[0] += 1 - keep;
+            double effective = distribution.Select((probability, gain) => probability * gain).Sum();
             double roll = Draw(input, "base");
             double? streak = combinedDraftScenario ? Draw(input, "streak") : null;
             double? softcap = combinedDraftScenario ? Draw(input, "softcap") : null;
             int delta = Increase(input, Select(weights, roll), streak.HasValue && streak.Value < streakChance);
             if (softcap.HasValue && softcap.Value >= keep) delta = 0;
-            return new(combinedDraftScenario ? "combined_draft_preview" : "base_only_preview", before, before + delta,
-                expectation, effective, roll, streak, softcap);
+            return new PaPreview(combinedDraftScenario ? "combined_draft_preview" : "base_only_preview", before, before + delta,
+                expectation, effective, roll, streak, softcap)
+            {
+                BaseProbabilitiesPercent = weights, EffectiveProbabilities = distribution,
+                StreakProbability = streakChance, SoftcapRetention = keep
+            };
         }
 
         private static int Select(IReadOnlyList<int> weights, double roll)

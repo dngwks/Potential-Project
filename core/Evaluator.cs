@@ -17,11 +17,13 @@ namespace PotentialProject.Core
         {
             var notes = new List<string> { "draft_policy_preview" };
             var metrics = new Dictionary<string, RelativeScore>(StringComparer.Ordinal);
+            var issues = new Dictionary<string, string>(StringComparer.Ordinal);
+            AreaPreview[] areaReport = Array.Empty<AreaPreview>();
             string minutes = null;
             int count = 0;
             double? baseCoverage = null, coreCoverage = null;
             EvaluationPreview Defer(string reason) => new("defer", reason, count, baseCoverage, coreCoverage,
-                null, null, null, null, minutes, metrics, notes);
+                null, null, null, null, minutes, metrics, notes) { Areas = areaReport, MetricIssues = issues };
 
             if (!EvaluationContract.CanPreview(input)) return Defer("unsupported_evaluation_input");
             if (!ValidOptions(options)) return Defer("invalid_preview_options");
@@ -50,9 +52,16 @@ namespace PotentialProject.Core
             if (!mask.IsSubsetOf(known)) return Defer("unknown_full_mask_metric");
             foreach (string id in mask.OrderBy(key => key, StringComparer.Ordinal))
             {
-                if (!UnresolvedMetrics.Contains(id) && Score(sample, id, options, out var score)) metrics[id] = score;
+                if (UnresolvedMetrics.Contains(id)) issues[id] = "mapping_or_policy_unapproved";
+                else if (Score(sample, id, options, out var score, out string issue)) metrics[id] = score;
+                else issues[id] = issue;
             }
             int Covered(Area area) => area.Weights.Where(pair => metrics.ContainsKey(pair.Key)).Sum(pair => pair.Value);
+            double? AreaScore(Area area) => Covered(area) == 0 ? null :
+                area.Weights.Where(pair => metrics.ContainsKey(pair.Key))
+                    .Sum(pair => pair.Value * metrics[pair.Key].Score) / Covered(area);
+            areaReport = areas.Select(area => new AreaPreview(area.Name, AreaScore(area),
+                Covered(area), area.Base, area.Core)).ToArray();
             baseCoverage = areas.Sum(area => area.Base * Covered(area)) / 10000d;
             coreCoverage = areas.Sum(area => area.Core * Covered(area)) / 10000d;
             // R3 GK xGP mapping remains unapproved even if supplied by a caller.
@@ -61,32 +70,41 @@ namespace PotentialProject.Core
                     area.Weights.Keys.Count(metrics.ContainsKey) >= 2);
 
             double p;
-            double? core = null;
+            double? core = null, rawPosition = null, calibrated = null, specialty = null;
             if (full)
             {
-                double AreaScore(Area area) => area.Weights.Where(pair => metrics.ContainsKey(pair.Key))
-                    .Sum(pair => pair.Value * metrics[pair.Key].Score) / Covered(area);
-                double raw = areas.Sum(area => area.Base * AreaScore(area)) / 100;
-                core = areas.Sum(area => area.Core * AreaScore(area)) / 100;
-                p = Calibrate(raw, options.Reference);
+                rawPosition = areas.Sum(area => area.Base * AreaScore(area).Value) / 100;
+                core = areas.Sum(area => area.Core * AreaScore(area).Value) / 100;
+                calibrated = p = Calibrate(rawPosition.Value, options.Reference);
                 if (options.Reference == null) notes.Add("position_reference_missing");
                 double bonus = Specialty(sample, options, independentSpecialties);
                 if (independentSpecialties == null) notes.Add("specialty_independence_not_supplied");
-                p = Math.Clamp(p + Math.Clamp((core.Value - 60) / 20, 0, 1) * bonus, 0, 110);
+                specialty = Math.Clamp((core.Value - 60) / 20, 0, 1) * bonus;
+                p = Math.Clamp(p + specialty.Value, 0, 110);
             }
             else
             {
                 notes.Add(target.Position == Position.GK ? "gk_full_mapping_unapproved" : "full_coverage_insufficient");
-                if (!Score(sample, "rating", options, out var rating)) return Defer("insufficient_rating_sample");
+                if (!Score(sample, "rating", options, out var rating, out string ratingIssue))
+                {
+                    issues["rating"] = ratingIssue;
+                    return Defer("insufficient_rating_sample");
+                }
                 metrics["rating"] = rating;
                 p = rating.Score;
-                if (options.LiteMetric is string basic && known.Contains(basic) &&
-                    !UnresolvedMetrics.Contains(basic) && Score(sample, basic, options, out var basicScore))
+                if (options.LiteMetric is string basic)
                 {
-                    metrics[basic] = basicScore;
-                    p = .85 * p + .15 * basicScore.Score;
+                    if (!known.Contains(basic) || UnresolvedMetrics.Contains(basic))
+                        issues[basic] = "mapping_or_policy_unapproved";
+                    else if (Score(sample, basic, options, out var basicScore, out string basicIssue))
+                    {
+                        metrics[basic] = basicScore;
+                        p = .85 * p + .15 * basicScore.Score;
+                    }
+                    else issues[basic] = basicIssue;
                 }
-                else notes.Add("rating_only");
+                if (p == rating.Score && !metrics.ContainsKey(options.LiteMetric ?? ""))
+                    notes.Add("rating_only");
             }
 
             double? gap = options.SeasonCa - options.CohortCa;
@@ -96,7 +114,11 @@ namespace PotentialProject.Core
             if (options.ScoringAge == null) notes.Add("age_neutral_missing");
             double f = Scoring.Development(p, options.ScoringAge, gap, team);
             return new EvaluationPreview(full ? "full_candidate" : "lite_candidate", null, count, baseCoverage,
-                coreCoverage, core, p, f, Scoring.GradeFor(p, f, false), minutes, metrics, notes);
+                coreCoverage, core, p, f, Scoring.GradeFor(p, f, false), minutes, metrics, notes)
+            {
+                Areas = areaReport, MetricIssues = issues, RawPositionScore = rawPosition,
+                CalibratedPositionScore = calibrated, SpecialtyBonus = specialty
+            };
         }
 
         private static bool ValidScope(SeasonScope scope) => scope != null &&
@@ -126,9 +148,10 @@ namespace PotentialProject.Core
         private static bool ValidRange(double? value, double min, double max) =>
             !value.HasValue || value.Value >= min && value.Value <= max;
 
-        private static bool Score(SeasonPlayer[] sample, string id, PreviewOptions options, out RelativeScore score)
+        private static bool Score(SeasonPlayer[] sample, string id, PreviewOptions options, out RelativeScore score, out string issue)
         {
             score = null;
+            issue = "reliability_k_missing_or_invalid";
             if (!options.ReliabilityK.TryGetValue(id, out double k) || !double.IsFinite(k) || k <= 0) return false;
             var values = new double[sample.Length];
             double subjectExposure = 0;
@@ -136,18 +159,27 @@ namespace PotentialProject.Core
                 id.EndsWith("_rate", StringComparison.Ordinal) || id == "xgp_per_shot" ? MetricUnit.Ratio : MetricUnit.Total;
             for (int i = 0; i < sample.Length; i++)
             {
-                if (!sample[i].Metrics.TryGetValue(id, out var metric) || metric?.Verified != true ||
-                    metric.Unit != unit || !double.IsFinite(metric.Numerator)) return false;
-                if (metric.Numerator < 0 && id != "xgp90" && id != "xgp_per_shot") return false;
+                string origin = i == 0 ? "target_" : "cohort_";
+                if (!sample[i].Metrics.TryGetValue(id, out var metric) || metric == null)
+                { issue = origin + "missing"; return false; }
+                if (!metric.Verified) { issue = origin + "unverified"; return false; }
+                if (metric.Unit != unit) { issue = origin + "wrong_unit"; return false; }
+                if (!double.IsFinite(metric.Numerator) ||
+                    metric.Numerator < 0 && id != "xgp90" && id != "xgp_per_shot")
+                { issue = origin + "invalid_value"; return false; }
                 int exposure = unit == MetricUnit.Total ? sample[i].Minutes : metric.Denominator.GetValueOrDefault();
-                if (exposure <= 0 || unit == MetricUnit.Rating && (exposure < options.MinRatedGames ||
-                    metric.Numerator <= 0 || metric.Numerator / exposure > 10) ||
-                    unit == MetricUnit.Ratio && id != "xgp_per_shot" && metric.Numerator > exposure ||
-                    unit == MetricUnit.Total && metric.Denominator.HasValue) return false;
+                if (exposure <= 0 || unit == MetricUnit.Total && metric.Denominator.HasValue)
+                { issue = origin + "invalid_denominator"; return false; }
+                if (unit == MetricUnit.Rating && exposure < options.MinRatedGames)
+                { issue = origin + "too_few_rated_games"; return false; }
+                if (unit == MetricUnit.Rating && (metric.Numerator <= 0 || metric.Numerator / exposure > 10) ||
+                    unit == MetricUnit.Ratio && id != "xgp_per_shot" && metric.Numerator > exposure)
+                { issue = origin + "invalid_value"; return false; }
                 values[i] = metric.Numerator / exposure * (unit == MetricUnit.Total ? 90 : 1);
-                if (!double.IsFinite(values[i])) return false;
+                if (!double.IsFinite(values[i])) { issue = origin + "invalid_value"; return false; }
                 if (i == 0) subjectExposure = exposure;
             }
+            issue = null;
             score = Scoring.Relative(values, 0, subjectExposure, k, Lower.Contains(id));
             return true;
         }
@@ -172,7 +204,7 @@ namespace PotentialProject.Core
             {
                 if (!known.Contains(pair.Key) || string.IsNullOrWhiteSpace(pair.Value) ||
                     UnresolvedMetrics.Contains(pair.Key) || pair.Key == "pass_volume" ||
-                    !Score(sample, pair.Key, options, out var score)) continue;
+                    !Score(sample, pair.Key, options, out var score, out _)) continue;
                 double bonus = Math.Clamp(score.Z - 2, 0, 6) *
                     Math.Clamp((score.Percentile - 90) / 9, 0, 1) * score.Reliability;
                 if (!groups.TryGetValue(pair.Value, out var scores))

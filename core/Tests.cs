@@ -42,6 +42,7 @@ namespace PotentialProject.Core
                 Scoring.GradeFor(100, 100, true) == Grade.SPlus, "grade boundaries and S+ proof");
             Evaluate();
             Growth();
+            Review();
             Console.WriteLine($"{count} Core checks passed.");
         }
 
@@ -117,6 +118,29 @@ namespace PotentialProject.Core
                 "diagnostics and unverified input rejected; producer labels cannot authorize settlement");
         }
 
+        private static void Review()
+        {
+            using var samples = System.Text.Json.JsonDocument.Parse(ReviewRunner.Examples());
+            var result = samples.RootElement.GetProperty("Result");
+            Check(result.GetArrayLength() == 9 && !samples.RootElement.GetProperty("SettlementAllowed").GetBoolean(),
+                "review has eight position examples and one deferred case, all preview only");
+            Check(result[0].GetProperty("Decision").GetProperty("Mode").GetString() == "lite_candidate" &&
+                result[8].GetProperty("Decision").GetProperty("Reason").GetString() == "incomplete_cohort",
+                "review explains GK fallback and deferred cohort");
+            Check(ReviewRunner.Simulate(null) == ReviewRunner.Simulate(null),
+                "paired long-run simulation is byte-for-byte reproducible");
+            using var distribution = System.Text.Json.JsonDocument.Parse(ReviewRunner.Distribution());
+            Check(distribution.RootElement.GetProperty("Result").GetArrayLength() == 29,
+                "review lists every R3 PA band including no-growth tails");
+            var pa = new PaScenario("test", new PlayerKey(1, new DateOnly(2010, 1, 1)),
+                "2030", Grade.S, 100, 160, 23, 4, 4, 4, true, false, true);
+            var preview = PaPolicy.Preview(pa, true);
+            Check(Math.Abs(preview.EffectiveProbabilities.Sum() - 1) < 1e-10 &&
+                Math.Abs(preview.EffectiveProbabilities.Select((value, delta) => value * delta).Sum() -
+                    preview.EffectiveExpected.Value) < 1e-10,
+                "effective PA histogram agrees with expectation and includes suppressed growth");
+        }
+
         private static void Growth()
         {
             Check(Enum.GetValues<Grade>().All(grade => Enumerable.Range(1, 200)
@@ -127,7 +151,8 @@ namespace PotentialProject.Core
                 Math.Abs(PaPolicy.Preview(x with { Pa = 139 }).BaseExpected.Value - 3.95) < 1e-9 &&
                 Math.Abs(PaPolicy.Preview(x with { Pa = 149 }).BaseExpected.Value - 3.55) < 1e-9,
                 "preserve R3 actual expectations despite nominal target differences");
-            Check(PaPolicy.Preview(x, true) == PaPolicy.Preview(x, true) &&
+            Check(System.Text.Json.JsonSerializer.Serialize(PaPolicy.Preview(x, true)) ==
+                System.Text.Json.JsonSerializer.Serialize(PaPolicy.Preview(x, true)) &&
                 PaPolicy.Preview(x, true).BaseDraw == PaPolicy.Preview(x with { Pa = 140 }, true).BaseDraw &&
                 PaPolicy.Preview(x, true).BaseDraw != PaPolicy.Preview(x, true).StreakDraw,
                 "draws stable by career, player, slot, and purpose");
