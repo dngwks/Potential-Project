@@ -475,3 +475,7 @@ R3 보존, R4 production 미승인, SettlementAllowed=false. V11-A~L의 기록 �
 ---
 
 기록 범위: 프로젝트의 최초 문제의식, 설계 동기, 게임 디자인 목표, 외부 사용자 니즈 및 주요 설계 시행착오와 의사결정. 상세 실험 자료와 기술 명세는 별도 검증 기록을 참조한다. 이 문서는 구현 완료나 정책 변경을 의미하지 않는다.
+
+## R4 후속 검토 자료
+
+[통합 명세 초안](R4_INTEGRATED_SPEC_DRAFT.md), [결정 대조표](R4_DECISIONS.md), [연구 인덱스](RESEARCH_INDEX.md) 및 [구현 인수인계](../PROJECT_HANDOFF.md)를 참조한다. 이 연결은 구현 또는 생산 승인을 의미하지 않는다.
