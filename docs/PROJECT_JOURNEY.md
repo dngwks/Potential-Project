@@ -479,3 +479,9 @@ R3 보존, R4 production 미승인, SettlementAllowed=false. V11-A~L의 기록 �
 ## R4 후속 검토 자료
 
 [통합 명세 초안](R4_INTEGRATED_SPEC_DRAFT.md), [결정 대조표](R4_DECISIONS.md), [연구 인덱스](RESEARCH_INDEX.md) 및 [구현 인수인계](../PROJECT_HANDOFF.md)를 참조한다. 이 연결은 구현 또는 생산 승인을 의미하지 않는다.
+
+## R4 검토 브랜치의 이력 통합
+
+공통 기준점 b413fb5296211064a5a78c8f74519aa72f5f0003에서 로컬 main 0d3136587ce558c740a6bcd0ef00bfc2d3b45a1d는 24커밋, GitHub main 70183f5bc12882b460118681e7682db59edb7454는 11커밋 진행했다. 로컬에는 Core·Provider·G1 PoC와 인수인계가, 원격에는 개발 저니와 사용자 니즈 조사가 추가됐다.
+
+Fetch 후 두 SHA의 로컬 복구 참조를 만들고 별도 워크트리의 integration/r4-review에서 양쪽을 부모로 하는 병합 8e70016cecc552090c262bbb110545309c090f0f를 만들었다. 양쪽 조상 관계, 운영 코드·R3 보존, 격리 원본 해시와 공유 제한 파일의 제외를 검사했다. 문서 커밋 2bb84534469f78da4a0bccac51a7da8a82a09498까지 검토 브랜치에 Push했고, 양쪽 main은 각각의 기존 SHA를 유지했다.
