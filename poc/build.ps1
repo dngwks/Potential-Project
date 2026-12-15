@@ -77,20 +77,27 @@ function Build-Assembly($Name, $Sources, $References) {
     }
 }
 
+$diagnosticSources = @('Collector.cs', 'PlayerProbe.cs', 'WorldSession.cs', 'DiagnosticReport.cs',
+    'BindingDiagnostics.cs', 'PlayerIdentityProbe.cs', 'SeasonCareerStatsReader.cs', 'ReferenceExperimentGate.cs', 'ScalarNumber.cs', 'P1Identity.cs', 'MatchIdentity.cs')
 if ($Test) {
-    [byte[]]$bytes = Build-Assembly 'G1.OfflineTests' @('Collector.cs', 'Tests.cs') $platform
+    [byte[]]$bytes = Build-Assembly 'G1.OfflineTests' ($diagnosticSources + @('Tests.cs', 'DiagnosticTests.cs')) $platform
     $assembly = [Reflection.Assembly]::Load($bytes)
     $assembly.GetType('Tests').GetMethod('Run').Invoke($null, $null)
 }
 
 $gameReferences = @(
-    foreach ($name in 'FM.UI','FM.GamePlugin','SI.Core','SI.Interop','SI.Bindable','SI.Bindable.Reference.Core',
+    foreach ($name in 'FM.UI','FM.Match','FM.GamePlugin','SI.Core','SI.Interop','SI.Bindable','SI.Bindable.Reference.Core',
                       'Il2Cppmscorlib','UnityEngine.CoreModule','Unity.InputSystem') {
         Join-Path $interop "$name.dll"
     }
-    foreach ($name in 'BepInEx.Core','BepInEx.Unity.IL2CPP','Il2CppInterop.Runtime') {
+    foreach ($name in 'BepInEx.Core','BepInEx.Unity.IL2CPP','Il2CppInterop.Runtime','0Harmony') {
         Join-Path $core "$name.dll"
     }
 )
-Build-Assembly 'PotentialProject.G1' @('Collector.cs', 'FmSource.cs', 'Plugin.cs') ($platform + $gameReferences)
-Write-Host "Compiled $output/PotentialProject.G1.dll"
+Build-Assembly 'PotentialProject.G1' ($diagnosticSources + @('BuildGuard.cs', 'FmSource.cs', 'ManagedWorldObserver.cs',
+    'Plugin.cs', 'ProbeController.cs', 'PlayerReferenceSource.cs', 'FmNumberDecoder.cs', 'MatchUiCapture.cs', 'MatchIdentityProbe.cs')) ($platform + $gameReferences)
+$pluginPath = Join-Path $output 'PotentialProject.G1.dll'
+if ($Test) {
+    & (Join-Path $PSScriptRoot 'Test-InteropBoundary.ps1') -PluginPath $pluginPath -CorePath $core
+}
+Write-Host "Compiled $pluginPath"

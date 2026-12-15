@@ -24,6 +24,9 @@
 *.log
 *.log.*
 *.jsonl
+diagnostic-only/
+g1-diagnostic-*.json
+g1-diagnostic-*.json.tmp
 g1-run.json
 g1-run.local.json
 .local/

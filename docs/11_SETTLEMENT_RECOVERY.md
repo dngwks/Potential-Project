@@ -1,6 +1,8 @@
 # 11 정산 원자성 및 세이브 복구 — r3 보완
 정산 쓰기 단계(G5) 전에 검증해야 할 안전한 구현 기본안. 아직 FM의 save lineage 식별·저장 완료 확인을 실측하지 않았으므로 쓰기 가능한 DLL을 만들거나 자동 적용하지 않는다. 실제 복제 세이브 검증 및 사용자 승인 필요.
 
+G1-A의 런타임 세대와 G1-C의 통제된 시험 출처는 시험 실행의 증거다. 프로세스 종료 후에도 유효한 커리어·분기·체크포인트 식별 및 저장 증거는 독립적으로 검증해야 한다. 진단 산출물을 장부 또는 적용 입력으로 받아들이지 않는다. [12 G1-A/B/C 설계](12_G1_VALIDATION_DESIGN.md)
+
 ## 기본 단위
 - immutable plan_id: career_id, branch checkpoint evidence, annual slot, target season, policy version, evaluation input hash, player key, expected CA/PA, target PA, draws, baseline 및 streak/누적 전후. 계획 작성 후 durable store에 기록.
 - 같은 커리어·선수·연간 슬롯의 base/streak/softcap 난수는 분기와 무관하게 고정한다. 데이터 및 정책 변경은 그대로 결과가 동일하다는 뜻이 아니다. 안전한 재계획 정책 필요 시 별도 승인; 난수 재추첨 없음.
