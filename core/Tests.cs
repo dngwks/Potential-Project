@@ -116,6 +116,14 @@ namespace PotentialProject.Core
                 !EvaluationContract.CanPreview(input with { Usage = "evaluation_input", SourceStatus = "source_unverified" }) &&
                 !EvaluationContract.CanSettle(input with { Usage = "evaluation_input", SourceStatus = "source_verified" }),
                 "diagnostics and unverified input rejected; producer labels cannot authorize settlement");
+            Check(!EvaluationContract.CanPreview(input with { Usage = "evaluation_input", SourceStatus = "source_verified" }),
+                "real preview labels require independently reviewed input fingerprint");
+            using var duplicate = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+                "{\"Schema\":\"potentialproject.g1.diagnostic/4\",\"Schema\":\"potentialproject.evaluation/1\",\"Usage\":\"synthetic_preview\",\"SourceStatus\":\"synthetic\"}"));
+            bool duplicateRejected = false;
+            try { EvaluationContract.Read(duplicate); }
+            catch (System.IO.InvalidDataException ex) { duplicateRejected = ex.Message == "duplicate_json_property"; }
+            Check(duplicateRejected, "duplicate JSON property rejected before deserialization");
         }
 
         private static void Review()

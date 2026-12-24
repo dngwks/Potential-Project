@@ -27,13 +27,41 @@ def extract(path, scope):
     return snapshot
 
 
+def collect_team_reports(save, scope, fixtures):
+    # Public parser model only. This evidence describes team reports, never actual
+    # player position or time. Keep it beside existing snapshot fields.
+    report_fixtures = defaultdict(list)
+    for f in fixtures:
+        if f["played"] and f["date"]:
+            report_fixtures[(f["date"], f["kickoff"], f["home"], f["away"])].append(f)
+    team_reports = []
+    try:
+        report_rows = list(save.team_match_stats())
+    except Exception as exc:
+        # Optional diagnostic channel; preserve prior snapshot compatibility.
+        return [], {"status": "unavailable", "error": type(exc).__name__}
+    for row in report_rows:
+        if row.competition_id != scope["competition"] or not scope["start"] <= str(row.date) <= scope["end"]:
+            continue
+        candidates = report_fixtures[(str(row.date), str(row.kick_off_time), row.home_team_id, row.away_team_id)]
+        names = ("detailed_report", "shots", "shots_on_target", "passes_attempted", "passes_completed",
+                 "progressive_passes", "expected_goals", "non_penalty_expected_goals",
+                 "possession_percent", "ball_distribution_percent")
+        team_reports.append({"fixture": candidates[0] if len(candidates)==1 else None,
+                             "team": row.team_id, "facts": fields(row,names)})
+
+    return team_reports, {"status": "available"}
+
+
 def collect(save, scope):
     competition, year = scope["competition"], scope["year"]
     classifications = {**{stage: "regular" for stage in scope["regular"]},
                        **{stage: "playoff" for stage in scope["playoff"]}}
     fixtures = []
     roster_teams = set()
-    for f in save.fixtures():
+    all_fixtures = list(save.fixtures())
+    observed_years = Counter(str(f.season_start_year) for f in all_fixtures if f.competition_id == competition)
+    for f in all_fixtures:
         if f.competition_id != competition or f.season_start_year != year:
             continue
         stage = classifications.get(f.stage_id, "unclassified")
@@ -97,6 +125,8 @@ def collect(save, scope):
                         "has_stats": m.has_stats, "stats_in_range": m.stats_in_range,
                         "metrics": fields(m, MATCH_FIELDS)})
 
+    team_reports, team_report_status = collect_team_reports(save, scope, fixtures)
+
     player_rows = []
     roster_ca = defaultdict(list)
     roster_counts = Counter()
@@ -127,4 +157,4 @@ def collect(save, scope):
                                   "attribute_status": "parser_observed_unverified"})
     return {"date": str(save.info.game_date), "build": str(save.info.build), "parser": VERSION,
             "players": player_rows, "clubs": club_rows, "fixtures": fixtures, "matches": matches,
-            "season_rows": season}
+            "season_rows": season, "team_reports": team_reports, "team_report_status": team_report_status, "fixture_year_observations": dict(observed_years)}
