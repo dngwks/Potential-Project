@@ -13,6 +13,8 @@ import tempfile
 import time
 
 from fm_adapter import extract
+import capture_integrity
+from team_report_review import review_team_reports
 
 
 def encode(value):
@@ -40,6 +42,7 @@ def db_open(path):
             observed_utc TEXT NOT NULL, stage TEXT NOT NULL, error TEXT NOT NULL
         );
     """)
+    capture_integrity.initialize(conn)
     return conn
 
 
@@ -48,6 +51,7 @@ def utc_now():
 
 
 def prior(conn, career, branch, sha, scope, game_date=None):
+    capture_integrity.verify(conn, career, branch)
     rows = conn.execute(
         "SELECT sha, scope, game_date FROM captures WHERE career=? AND branch=? ORDER BY game_date DESC",
         (career, branch)).fetchall()
@@ -88,8 +92,10 @@ def import_save(conn, file, expected, career, branch, scope, reader=extract, scr
             conn.execute("BEGIN IMMEDIATE")
             if prior(conn, career, branch, expected, scope_text, game_date):
                 return {"status": "duplicate", "sha256": expected}
+            payload_text = encode(payload)
             conn.execute("INSERT INTO captures VALUES (?,?,?,?,?,?,?)",
-                         (career, branch, expected, game_date, scope_text, utc_now(), encode(payload)))
+                         (career, branch, expected, game_date, scope_text, utc_now(), payload_text))
+            capture_integrity.add(conn, career, branch, expected, game_date, scope_text, payload_text)
         return {"status": "imported", "sha256": expected, "date": game_date,
                 "elapsed_seconds": round(time.perf_counter() - start, 3)}
     except Exception as error:
@@ -121,6 +127,8 @@ def candidate(row, fixture_counts, known_teams):
     key = fixture_key(f)
     if not key or fixture_counts[key] != 1:
         return "fixture_key_unverified", None
+    if not f.get("played") or row["opponent"] not in (f["home"], f["away"]):
+        return "fixture_opponent_or_status_unverified", None
     own = f["away"] if row["opponent"] == f["home"] else f["home"]
     if own not in known_teams.get(tuple(row["person"]), ()) and own not in row["season_teams"]:
         return "historical_team_unverified", None
@@ -138,12 +146,43 @@ def month_gaps(dates):
 
 
 def reconcile(conn, career, branch):
+    # Verify and read all rows from one SQLite snapshot, including concurrent imports.
+    if conn.in_transaction:
+        return _reconcile(conn, career, branch)
+    with conn:
+        conn.execute("BEGIN")
+        return _reconcile(conn, career, branch)
+
+
+def reconcile_fixture_facts(previous, current):
+    """A missing score is a loss of observation, not a contradictory observed score."""
+    merged = dict(current)
+    conflict = False
+    a, b = previous.get("neutral"), current.get("neutral")
+    if a is not None and b is not None and a != b:
+        conflict = True
+    if b is None:
+        merged["neutral"] = a
+    a, b = previous.get("score"), current.get("score")
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == len(b) == 2:
+        conflict |= any(x is not None and y is not None and x != y for x, y in zip(a, b))
+        merged["score"] = [x if y is None else y for x, y in zip(a, b)]
+    elif a is not None and b is not None and a != b:
+        conflict = True
+    elif b is None:
+        merged["score"] = a
+    return merged, conflict
+
+
+def _reconcile(conn, career, branch):
+    provenance = capture_integrity.verify(conn, career, branch)
     records = conn.execute("SELECT sha, game_date, scope, payload FROM captures WHERE career=? AND branch=? ORDER BY game_date",
                            (career, branch)).fetchall()
     if not records:
         raise ValueError("no_captures")
     scope = json.loads(records[0][2])
     merged, contested = {}, set()
+    missing_scores = set()
     fixtures, fixture_conflicts, quarantined, metadata = {}, set(), [], []
     membership, snapshot_report = {}, {}
     latest_keys, latest_contested = set(), set()
@@ -156,16 +195,25 @@ def reconcile(conn, career, branch):
     for sha, day, snapshot in captures:
         counts = Counter(fixture_key(f) for f in snapshot["fixtures"] if f["played"])
         valid_fixtures = set()
+        fixture_conflicts.update(k for k, n in counts.items() if k and n != 1)
         for f in snapshot["fixtures"]:
             key = fixture_key(f)
+            expected_kind = "regular" if f["stage"] in scope["regular"] else "playoff" if f["stage"] in scope["playoff"] else None
+            if key and (f["competition"] != scope["competition"] or f["year"] != scope["year"] or f["scope"] != expected_kind):
+                fixture_conflicts.add(key)
+                continue
             if key and f["played"] and counts[key] == 1:
                 valid_fixtures.add(key)
+                if not isinstance(f.get("score"), (list, tuple)) or any(x is None for x in f["score"]):
+                    missing_scores.add((sha, key))
                 if key in fixtures:
-                    existing = fixtures[key]
-                    if any(existing[field] is not None and f[field] is not None and existing[field] != f[field]
-                           for field in ("score", "neutral")):
+                    merged_fixture, conflict = reconcile_fixture_facts(fixtures[key], f)
+                    if conflict:
                         fixture_conflicts.add(key)
-                fixtures[key] = f
+                    fixtures[key] = merged_fixture
+                else:
+                    fixtures[key] = f
+        source_fixtures = {fixture_key(f): f for f in snapshot["fixtures"] if fixture_key(f) in valid_fixtures}
         matches, reasons = set(), Counter()
         local_keys = set()
         current_facts, current_contested = {}, set()
@@ -174,6 +222,13 @@ def reconcile(conn, career, branch):
             if reason:
                 reasons[reason] += 1
                 quarantined.append({"sha": sha, "collection": "matches", "index": index, "reason": reason})
+                continue
+            if key[0] not in valid_fixtures:
+                quarantined.append({"sha": sha, "collection": "matches", "index": index, "reason": "fixture_scope_unverified"})
+                continue
+            if any(row["fixture"].get(field) != source_fixtures[key[0]].get(field) for field in ("score", "neutral", "played")):
+                fixture_conflicts.add(key[0])
+                quarantined.append({"sha": sha, "collection": "matches", "index": index, "reason": "fixture_fact_conflict"})
                 continue
             matches.add(key)
             if key[3] in row["season_teams"]:
@@ -248,8 +303,10 @@ def reconcile(conn, career, branch):
             "source_status": "source_unverified", "settlement_allowed": False,
             "career": career, "branch": branch, "scope": scope, "observed_dates": list(snapshot_report),
             "missing_months_between_captures": month_gaps(list(snapshot_report)),
-            "snapshots": snapshot_report, "coverage": coverage, "expected_regular_starts_candidate": expected_starts,
-            "archive_comparison": archive, "regular_rows_in_latest_schedule": len(latest_regular),
+            "snapshots": snapshot_report, "capture_integrity": provenance, "coverage": coverage,
+            "team_report_review": review_team_reports(captures, fixtures, fixture_conflicts, fixture_key), "expected_regular_starts_candidate": expected_starts,
+            "archive_comparison": archive, "season_transition_review": transition_review(metadata, scope),
+            "missing_score_observations": len(missing_scores), "regular_rows_in_latest_schedule": len(latest_regular),
             "regular_candidate_rows": staging, "earlier_only_identities": earlier_only_people, "fixture_conflict_count": len(fixture_conflicts),
             "match_conflict_count": len(contested),
             "quarantine_counts": dict(Counter(row["reason"] for row in quarantined)),
@@ -293,12 +350,134 @@ def regular_candidates(keys, merged, fixtures):
     return list(players.values())
 
 
+SEASON_TOTAL_FIELDS = ("starts", "substitute_appearances", "minutes")
+
+
+def season_groups(snapshot, scope, source):
+    groups = defaultdict(list)
+    for row in snapshot["season_rows"]:
+        if row["source"] != source or row["person"] is None:
+            continue
+        if source == "history" and (row["competition_reference"] != scope["competition"]
+                                     or row.get("season_year") != scope["year"]):
+            continue
+        groups[(*row["person"], row["team"])].append(row["metrics"])
+    return groups
+
+
+def season_totals(metrics):
+    values = tuple(metrics.get(field) for field in SEASON_TOTAL_FIELDS)
+    if all(type(value) is int and value >= 0 for value in values):
+        return values
+    return None
+
+
+def unique_season_totals(groups):
+    """Resolve identical observed totals only; preserve conflicting or missing groups."""
+    resolved = {}
+    counts = Counter()
+    for key, rows in groups.items():
+        totals = [season_totals(row) for row in rows]
+        if None in totals:
+            counts["missing"] += 1
+        elif len(set(totals)) != 1:
+            counts["conflicting_duplicates"] += 1
+        else:
+            resolved[key] = totals[0]
+            if len(rows) > 1:
+                counts["identical_duplicates"] += 1
+    return resolved, counts
+
+
+def next_season_observed(snapshot, scope):
+    years = snapshot.get("fixture_year_observations") or {}
+    current = [row["metrics"] for row in snapshot["season_rows"] if row["source"] == "current"]
+    return (bool(years.get(str(scope["year"] + 1))) and bool(current)
+            and all(season_totals(row) == (0, 0, 0) for row in current))
+
+
+def transition_review(metadata, scope):
+    """Separate old-season totals from new-season current rows; diagnostic only."""
+    day, snapshot = metadata[-1]
+    years = snapshot.get("fixture_year_observations")
+    current = [row for row in snapshot["season_rows"] if row["source"] == "current"]
+    live = season_groups(snapshot, scope, "current")
+    archive = season_groups(snapshot, scope, "history")
+    new_schedule_seen = day > scope["end"] and bool((years or {}).get(str(scope["year"] + 1)))
+    rollover_observed = new_schedule_seen and next_season_observed(snapshot, scope)
+    history_totals, history_quality = unique_season_totals(archive)
+    live_totals, live_quality = unique_season_totals(live)
+    # Preserve the legacy partial-start diagnostic separately. When rollover is
+    # observed, current rows belong to the new season candidate, never the old.
+    live_candidates = {} if new_schedule_seen else {
+        key: rows[0] for key, rows in live.items() if len(rows) == 1}
+    archive_candidates = {
+        key: rows[0] for key, rows in archive.items()
+        if len(rows) == 1 and (new_schedule_seen or key not in live)}
+    def starts(rows):
+        return sum(row["starts"] for row in rows if type(row.get("starts")) is int and row["starts"] >= 0)
+    candidate_starts = starts((*live_candidates.values(), *archive_candidates.values()))
+    expected_starts = 22 * sum(f["played"] and f["scope"] == "regular" and
+                               f["competition"] == scope["competition"] and f["year"] == scope["year"]
+                               for f in snapshot["fixtures"])
+    # Use the last pre-boundary observation as a separately retained baseline.
+    prior = [(date, snap) for date, snap in metadata if period_matches(date, scope)]
+    boundary = None
+    if prior:
+        baseline_day, baseline = prior[-1]
+        baseline_live, _ = unique_season_totals(season_groups(baseline, scope, "current"))
+        baseline_history, _ = unique_season_totals(season_groups(baseline, scope, "history"))
+        baseline_totals = {**baseline_history, **baseline_live}
+        positive = {key: totals for key, totals in baseline_totals.items() if totals[2] > 0}
+        matched = {key for key, totals in positive.items()
+                   if totals in [season_totals(row) for row in archive.get(key, [])]}
+        earlier_matches = set()
+        earlier_sources = {}
+        for date, snap in metadata:
+            if baseline_day < date < day:
+                earlier = season_groups(snap, scope, "history")
+                observed = {key for key in positive.keys() - matched
+                            if positive[key] in [season_totals(row) for row in earlier.get(key, [])]}
+                earlier_sources[date] = len(observed)
+                earlier_matches.update(observed)
+        def summarize(keys):
+            return dict(keys=len(keys), **{field: sum(positive[key][index] for key in keys)
+                                              for index, field in enumerate(SEASON_TOTAL_FIELDS)})
+        boundary = {
+            "baseline_date": baseline_day,
+            "baseline_positive": summarize(positive),
+            "latest_history_exact_candidates": summarize(matched),
+            "earlier_history_only_exact_candidates": summarize(earlier_matches),
+            "earlier_history_match_dates": earlier_sources,
+            "unmatched_baseline": summarize(positive.keys() - matched - earlier_matches),
+        }
+    return {"status": "season_rollover_unverified" if day > scope["end"] else "scope_end_not_passed",
+            "latest_date": day, "schedule_year_observations": years,
+            "rollover_observed": rollover_observed,
+            "current_season_attribution": ("next_season_candidate" if rollover_observed else
+                                           "ambiguous_new_schedule" if new_schedule_seen else "unverified"),
+            "current_positive_rows": sum((row["metrics"].get("minutes") or 0) > 0 for row in current),
+            "current_missing_totals": live_quality["missing"],
+            "history_rows": sum(row["source"] == "history" for row in snapshot["season_rows"]),
+            "current_history_overlap_keys": len(live.keys() & archive.keys()),
+            "duplicate_current_keys": sum(len(rows) != 1 for rows in live.values()),
+            "duplicate_history_keys": sum(len(rows) != 1 for rows in archive.values()),
+            "history_totals_quality": dict(history_quality),
+            "history_resolved_starts_candidate": sum(totals[0] for totals in history_totals.values()),
+            "nonoverlap_start_sum_candidate": candidate_starts,
+            "expected_starts_candidate": expected_starts,
+            "start_gap_candidate": expected_starts - candidate_starts,
+            "boundary_comparison": boundary,
+            "rollover_verified": False}
+
+
 def archive_reconciliation(metadata, scope):
     def rows(snapshot, source):
         grouped = defaultdict(list)
         for row in snapshot["season_rows"]:
             if row["source"] == source and row["person"]:
-                if source == "history" and row["competition_reference"] != scope["competition"]:
+                if source == "history" and (row["competition_reference"] != scope["competition"]
+                                            or row.get("season_year") not in (None, scope["year"])):
                     continue
                 grouped[(*row["person"], row["team"])].append(row["metrics"])
         return grouped
